@@ -4,7 +4,7 @@ El motor en un móvil o una tableta, con Android 8 o posterior. El APK **no llev
 
 ## Instalarlo
 
-1. Copia `motor-ee-arm64-v8a.apk` al móvil y ábrelo, o `adb install -r motor-ee-arm64-v8a.apk`. Va firmado con una clave de depuración: Android pide permiso para instalar
+1. Copia `motor-ee-arm64-v8a.apk`, de [Releases](../../../releases), al móvil y ábrelo, o `adb install -r motor-ee-arm64-v8a.apk`. Va firmado con una clave de depuración: Android pide permiso para instalar
    aplicaciones de origen desconocido.
 2. Copia al móvil tu carpeta `Empire Earth`, por ejemplo a Descargas. Con The Art of Conquest, mete las dos en otra carpeta: `Descargas/EE/Empire Earth` y
    `Descargas/EE/Empire Earth - The Art of Conquest`. También vale la carpeta `juego` de la copia portable.

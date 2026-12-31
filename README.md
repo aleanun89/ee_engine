@@ -60,7 +60,7 @@ Se ha probado con una copia en español. Con otras ediciones puede haber diferen
 
 ### Con un paquete ya compilado (Windows y Linux)
 
-1. Descarga el ZIP más reciente de [Releases](../../releases) y descomprímelo. Si aún no hay ninguno, compílalo como se explica abajo.
+1. Descarga el ZIP más reciente de [Releases](../../releases) y descomprímelo.
 2. Crea una carpeta `juego` junto a `LEEME.txt` y copia dentro la de tu juego.
 3. Abre `Jugar.bat` en Windows o `./jugar.sh` en Linux.
 
@@ -98,7 +98,7 @@ build/ee-play --menu "/ruta/a/tu/copia"
 
 ### Android
 
-`tools/android.sh` genera el APK, sin datos del juego; la primera vez que se abre, pide la carpeta con tu copia. Los requisitos y los gestos están en [docs/ANDROID.md](docs/ANDROID.md).
+Instala el APK de [Releases](../../releases). No lleva datos del juego: la primera vez que se abre, pide la carpeta con tu copia. También puedes generarlo con `tools/android.sh`. Los requisitos y los gestos están en [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Primeros pasos
 

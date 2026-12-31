@@ -60,7 +60,7 @@ It has been tested with a Spanish copy. Other editions may behave differently, s
 
 ### With a prebuilt package (Windows and Linux)
 
-1. Download the latest ZIP from [Releases](../../releases) and unpack it. If there is none yet, build it as explained below.
+1. Download the latest ZIP from [Releases](../../releases) and unpack it.
 2. Create a folder named `juego` ("game") next to `LEEME.txt` and copy your game folder into it.
 3. Run `Jugar.bat` on Windows or `./jugar.sh` on Linux.
 
@@ -98,7 +98,8 @@ build/ee-play --menu "/path/to/your/copy"
 
 ### Android
 
-`tools/android.sh` builds the APK, without any game data; the first time you open the app, it asks for the folder with your copy. Requirements and gestures are described in
+Install the APK from [Releases](../../releases). It contains no game data: the first time you open the app, it asks for the folder with your copy. You can also build it with
+`tools/android.sh`. Requirements and gestures are described in
 [docs/ANDROID.md](docs/ANDROID.md) (in Spanish).
 
 ## First steps
