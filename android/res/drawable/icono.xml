@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Una torre sobre un monte, dibujada para este motor: nada sale del juego. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="108dp" android:height="108dp"
+	android:viewportWidth="108" android:viewportHeight="108">
+	<path android:fillColor="#141B27" android:pathData="M20,2 H88 A18,18 0 0 1 106,20 V88 A18,18 0 0 1 88,106 H20 A18,18 0 0 1 2,88 V20 A18,18 0 0 1 20,2 Z" />
+	<path android:fillColor="#2E5E4E" android:pathData="M2,82 Q54,58 106,82 V88 A18,18 0 0 1 88,106 H20 A18,18 0 0 1 2,88 Z" />
+	<path android:fillColor="#F5B84B" android:pathData="M34,22 H42 V30 H50 V22 H58 V30 H66 V22 H74 V42 H68 V78 H40 V42 H34 Z" />
+	<path android:fillColor="#141B27" android:pathData="M48,78 V64 A6,6 0 0 1 60,64 V78 Z" />
+</vector>

@@ -1,0 +1,25 @@
+# Datos del juego y carpeta portable, que los lleva: nunca en el repositorio.
+input_share/
+/portable/
+capturas/
+*.ssa
+*.scn
+*.sst
+*.cem
+
+# Compilacion y temporales.
+build/
+build32/
+build-*/
+_tmp/
+*.o
+*.obj
+*.exe
+*.apk
+*.keystore
+
+# Rutas de datos locales.
+*.cfg
+
+# Anotaciones de zona de Windows en archivos descargados.
+*:Zone.Identifier

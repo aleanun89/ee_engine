@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Relay de partidas por internet; como se despliega, en docs/RELAY.md. Aqui no va ningun secreto:
+# LLAVE_TOKENS se pone con `wrangler secret put LLAVE_TOKENS`.
+name = "ee-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Sin registros: ni direcciones IP ni cabeceras de nadie.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "SALAS"
+class_name = "Sala"
+
+[[durable_objects.bindings]]
+name = "REGISTRO"
+class_name = "Registro"
+
+# El plan gratuito solo admite las que guardan en SQLite.
+[exports.Sala]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.Registro]
+type = "durable-object"
+storage = "sqlite"
+
+[vars]
+MAX_SALAS = "10"          # abiertas a la vez
+CODIGO_SEGUNDOS = "900"   # lo que vale un codigo
+TOKEN_SEGUNDOS = "120"    # para conectarse con el token; conectado, ya no cuenta
+SALA_HORAS = "12"         # lo mas que dura una sala

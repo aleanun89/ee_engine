@@ -1,0 +1,12 @@
+{
+	"name": "ee-relay",
+	"private": true,
+	"license": "GPL-3.0-only",
+	"description": "Relay de las partidas por internet: solo transporte (docs/RELAY.md)",
+	"type": "module",
+	"engines": { "node": ">=20" },
+	"scripts": {
+		"start": "node propio/servidor.mjs",
+		"test": "node --test pruebas/relay.test.mjs"
+	}
+}
