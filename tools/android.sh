@@ -92,8 +92,10 @@ for abi; do
 	esac
 	obra=$salida/$abi
 	if [ ! -f "$obra/sdl/libSDL2.so" ]; then
+		# sin las rutas de este equipo dentro de la biblioteca
 		cmake -S "$sdl" -B "$obra/sdl" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
 			-DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_C_FLAGS="-ffile-prefix-map=$salida=." -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$salida=." \
 			-DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF >"$obra-sdl.txt" 2>&1 &&
 			cmake --build "$obra/sdl" -j"${HILOS:-8}" >>"$obra-sdl.txt" 2>&1 ||
 			falla "no se ha podido compilar SDL: $obra-sdl.txt"
