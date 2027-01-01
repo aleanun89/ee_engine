@@ -38,6 +38,8 @@ void ee_gpu_olvida(void);
 
 /* `ancho` x `alto` es el tamano de la ventana y `aspecto`, el de la imagen. */
 void ee_gpu_empieza(int ancho, int alto, const ee_camera *cam, float aspecto);
+/* Detras de ella: el color 0xRRGGBB de donde no hay nada, para este fotograma. */
+void ee_gpu_fondo(uint32_t color);
 
 void ee_gpu_suelo(const ee_suelo *s, float tiempo);
 /* Velo de lo que no se ve: de 0, negro, a 255, a la vista. Una casilla mide `celda` celdas. */

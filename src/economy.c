@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Lectura conservadora de los datos de economia del juego. */
 #include "ee/economy.h"
+#include "ee/aviones-b.h"
 #include "ee/mejoras.h"
 #include "ee/techtree.h"
 
@@ -299,7 +300,8 @@ int ee_economy_in_set(const ee_economy_db *db, uint32_t set, const ee_economy_ob
 			uint32_t familia = lee_u32(row + EE_DB_SET_FAMILIES_OFFSET + (size_t)k * 4);
 			uint32_t objeto = lee_u32(row + EE_DB_SET_OBJECTS_OFFSET + (size_t)k * 4);
 
-			if ((familia > 0 && object->family == familia) || (objeto > 0 && object->id == objeto))
+			if ((familia > 0 && object->family == familia) || (objeto > 0 && (object->id == objeto ||
+				ee_avion_b_normal(object->id) == objeto)))
 				return 1;
 		}
 		set = lee_u32(row + EE_DB_SET_NEXT_OFFSET);
@@ -510,6 +512,7 @@ int ee_economy_load(ee_ssa *archive, ee_economy_db *out)
 			out->objects[i].indirect_fire = 1;
 	prepara_mercante(out);
 	(void)ee_mejoras_carga(archive, out); /* detras: el mercante no se mejora */
+	ee_aviones_b_objetos(out); /* y estos si, como los suyos */
 	rc = 0;
 
 done:

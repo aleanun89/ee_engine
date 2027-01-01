@@ -8,31 +8,33 @@
  * .scn guarda su tipo.
  *
  * Las alturas son enteros en 1/1024 de unidad: pasan a float sin redondeo. */
-#include "ee/mapgen.h"
+#include "mapgen-interno.h"
 #include "ee/salidas.h"
 
 #include "ee/ee.h"
+#include "ee/hilos.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define UNO 1024            /* una unidad de altura, y el 1 de los pesos */
-#define LLANO 600           /* altura de las tierras bajas */
-#define ALTURA_INICIO 800   /* y la de los sitios de inicio */
-#define FONDO (-4600)       /* lo mas hondo: los .scn del juego llegan a -4,9 */
-#define TECHO 8000          /* lo mas alto: llegan a 8,16 */
-#define RISCO 620           /* desnivel de una celda desde el que es un risco */
 #define CUESTA_CAMINO 180   /* lo que sube el camino entre bases en cada paso */
 #define HONDO (-900)        /* desde aqui se pinta el fondo y no la orilla */
 #define INTENTOS 8
-/* ee_scn_get_object_placements y ee-play admiten 100000 objetos. En los mapas mas
- * grandes, estos topes mandan sobre las densidades. */
-#define MAX_OBJETOS 90000
-#define MAX_ARBOLES_MAPA 72000
-#define MAX_GRUPOS 900      /* de cada recurso: unos 11000 objetos entre todos */
-#define MAX_ADORNOS_MAPA 5000
-#define MAX_PECES 700
+#define INTENTOS_PEQUENO 30 /* hasta 200 de lado, donde a tantos les cuesta caber */
+/* Topes del mapa, por debajo de los EE_SCN_MAX_OBJETOS que admiten ee_scn_get_object_placements
+ * y ee-play. Solo los de arboles mandan sobre las densidades, y solo pasados los 2048 de lado. */
+#define MAX_OBJETOS 1390000
+#define MAX_ARBOLES_MAPA 1200000
+#define MAX_GRUPOS 6000     /* de cada recurso */
+#define MAX_ADORNOS_MAPA 40000
+#define MAX_BANCOS 9000     /* de cinco peces, mas o menos */
+/* Los de antes, con `antiguo`. */
+#define MAX_ARBOLES_ANTIGUO 72000
+#define MAX_GRUPOS_ANTIGUO 900
+#define MAX_ADORNOS_ANTIGUO 5000
+#define MAX_PECES_ANTIGUO 700 /* de uno en uno */
+#define BANCO_LEJOS 110     /* hasta donde se busca el mar de cada inicio, en celdas de la rejilla */
 /* Desde aqui los recursos ralean, y se juntan mas cerca de los inicios. */
 #define LADO_RALO 512
 #define CERCA_DE_INICIO 90  /* celdas de la rejilla */
@@ -48,6 +50,8 @@
 #define INICIO 4    /* llano de una base */
 #define SUELO_MINA 8
 #define SUELO_BOSQUE 16
+#define CORTA 32    /* risco, o alto sin subida: por aqui no se pasa */
+#define VISTA 64    /* de cierra_altos */
 
 static const struct {
 	const char *nombre;
@@ -64,72 +68,50 @@ static const struct {
 #define LADO_SOLO_64 2048
 
 static const char *const formas[EE_MAPGEN_FORMAS] = {
-	"Continente", "Tierras altas", "Islas", "Mar interior", "Llanuras"
+	"Continente", "Tierras altas", "Islas", "Mar interior", "Llanuras",
+	"Rios", "Lagos", "Costa", "Archipielago", "Cordilleras"
 };
 
 enum { EN_TIERRA = 0, EN_ORILLA, EN_BAJIO };
 
-#define MAX_MANCHAS 4
-#define MAX_ARBOLES 6
-#define MAX_ADORNOS 12
-
-/* Tipos de dbterrain.dat y objetos de dbobjects.dat de cada bioma, del juego base
- * salvo en el espacio. Que va con que sale de contar los escenarios de campana
- * (docs/FORMATOS.md, "Mapas aleatorios"); las proporciones son propias. */
-typedef struct {
-	const char *nombre;
-	unsigned char base, bosque, mina, alto;
-	unsigned char orilla, hondo;
-	unsigned char risco[2];
-	struct {
-		unsigned char tipo, por_ciento;
-	} mancha[MAX_MANCHAS];
-	int arboles_por_mil;             /* de las celdas de tierra */
-	uint16_t arbol[2][MAX_ARBOLES];  /* dos clases de bosque; 0 = fin */
-	struct {
-		uint16_t id, donde;
-	} adorno[MAX_ADORNOS];
-	int espacio; /* de la expansion: vacio en vez de agua */
-} bioma;
-
 static const bioma biomas[EE_MAPGEN_BIOMAS] = {
 	{ "Templado", 3, 56, 39, 18, 31, 26, { 50, 51 },
-		{ { 56, 16 }, { 64, 7 }, { 16, 4 } }, 110,
+		{ { 56, 16 }, { 64, 7 }, { 16, 4 } }, 210, 110,
 		{ { 337, 338, 339, 340, 341, 342 }, { 238, 239, 282, 439 } },
 		{ { 550, EN_TIERRA }, { 551, EN_TIERRA }, { 554, EN_TIERRA }, { 555, EN_TIERRA },
 		{ 582, EN_TIERRA }, { 584, EN_TIERRA }, { 585, EN_TIERRA }, { 564, EN_ORILLA },
 		{ 623, EN_ORILLA }, { 560, EN_BAJIO }, { 563, EN_BAJIO } }, 0 },
 	{ "Desierto", 19, 52, 39, 18, 31, 26, { 50, 51 },
-		{ { 52, 14 }, { 57, 14 }, { 39, 6 } }, 45,
+		{ { 52, 14 }, { 57, 14 }, { 39, 6 } }, 100, 45,
 		{ { 353, 354, 355 }, { 356, 357, 358 } },
 		{ { 570, EN_TIERRA }, { 571, EN_TIERRA }, { 702, EN_TIERRA }, { 573, EN_TIERRA },
 		{ 453, EN_TIERRA }, { 451, EN_TIERRA }, { 452, EN_TIERRA }, { 624, EN_ORILLA },
 		{ 457, EN_ORILLA } }, 0 },
 	{ "Nieve", 67, 27, 69, 18, 20, 26, { 74, 75 },
-		{ { 27, 18 }, { 68, 8 }, { 20, 4 } }, 90,
+		{ { 27, 18 }, { 68, 8 }, { 20, 4 } }, 180, 90,
 		{ { 691, 692, 693, 694, 695, 696 }, { 696, 692, 338, 341, 284, 285 } },
 		{ { 554, EN_TIERRA }, { 555, EN_TIERRA }, { 583, EN_TIERRA }, { 490, EN_TIERRA },
 		{ 488, EN_TIERRA }, { 703, EN_BAJIO }, { 704, EN_BAJIO }, { 705, EN_BAJIO } }, 0 },
 	{ "Tropical", 3, 64, 39, 18, 57, 26, { 50, 51 },
-		{ { 64, 30 }, { 21, 8 }, { 23, 4 } }, 140,
+		{ { 64, 30 }, { 21, 8 }, { 23, 4 } }, 250, 140,
 		{ { 358, 354, 355 }, { 356, 357, 358, 353 } },
 		{ { 552, EN_TIERRA }, { 550, EN_TIERRA }, { 551, EN_TIERRA }, { 556, EN_TIERRA },
 		{ 555, EN_TIERRA }, { 564, EN_ORILLA }, { 458, EN_ORILLA }, { 456, EN_ORILLA },
 		{ 560, EN_BAJIO }, { 561, EN_BAJIO }, { 562, EN_BAJIO } }, 0 },
 	{ "Sabana", 56, 56, 39, 18, 31, 26, { 50, 51 },
-		{ { 22, 18 }, { 39, 14 }, { 52, 10 }, { 25, 4 } }, 40,
+		{ { 22, 18 }, { 39, 14 }, { 52, 10 }, { 25, 4 } }, 100, 40,
 		{ { 238, 439, 239, 285 }, { 284, 283, 285, 439 } },
 		{ { 550, EN_TIERRA }, { 551, EN_TIERRA }, { 553, EN_TIERRA }, { 555, EN_TIERRA },
 		{ 573, EN_TIERRA }, { 496, EN_TIERRA }, { 621, EN_ORILLA }, { 564, EN_ORILLA },
 		{ 561, EN_BAJIO }, { 562, EN_BAJIO } }, 0 },
 	{ "Bosque seco", 3, 25, 39, 18, 31, 26, { 50, 51 },
-		{ { 56, 16 }, { 25, 14 }, { 39, 5 }, { 16, 3 } }, 120,
+		{ { 56, 16 }, { 25, 14 }, { 39, 5 }, { 16, 3 } }, 230, 120,
 		{ { 238, 239, 282, 439 }, { 283, 284, 285, 282 } },
 		{ { 554, EN_TIERRA }, { 496, EN_TIERRA }, { 555, EN_TIERRA }, { 553, EN_TIERRA },
 		{ 550, EN_TIERRA }, { 583, EN_TIERRA }, { 564, EN_ORILLA }, { 620, EN_ORILLA },
 		{ 563, EN_BAJIO } }, 0 },
 	{ "Espacio", 82, 87, 88, 90, 82, 79, { 50, 51 },
-		{ { 84, 16 }, { 83, 10 }, { 89, 8 } }, 45,
+		{ { 84, 16 }, { 83, 10 }, { 89, 8 } }, 80, 45,
 		{ { 763, 763, 763, 774 }, { 775, 774, 763 } },
 		{ { 490, EN_TIERRA }, { 488, EN_TIERRA }, { 489, EN_TIERRA }, { 618, EN_TIERRA },
 		{ 321, EN_TIERRA }, { 322, EN_TIERRA } }, 1 }
@@ -139,203 +121,11 @@ enum { PIEDRA = 0, ORO, HIERRO, COMIDA, N_RECURSOS };
 static const uint16_t id_recurso[N_RECURSOS] = { 38, 50, 224, 55 };
 #define ID_PEZ 315u
 
-typedef struct {
-	uint16_t id, x, y;
-} objeto;
-
-typedef struct {
-	const bioma *bio;
-	int ancho, alto, lado, forma;
-	int centro;        /* ancho + alto: la celda c refleja a centro - c */
-	int radio_inicio;  /* en celdas de la rejilla */
-	int n_inicios;
-	int inicio[EE_MAPGEN_JUGADORES][2]; /* celda (X, Y) de cada base; con dos, X = Y */
-	int bando[EE_MAPGEN_JUGADORES];
-	uint32_t semilla;  /* la de este intento: los ruidos salen de ella */
-	uint32_t azar;
-	int32_t *z;
-	unsigned char *tipo, *marca;
-	objeto *objetos;
-	size_t n_objetos;
-	size_t tierra;     /* celdas en seco */
-} mapa;
-
-/* ------------------------------------------------------------------ numeros */
-
-static uint32_t mezcla(uint32_t v)
-{
-	v ^= v >> 16;
-	v *= 0x7feb352du;
-	v ^= v >> 15;
-	v *= 0x846ca68bu;
-	v ^= v >> 16;
-	return v;
-}
-
-/* Entero al azar en 0..n-1. */
-static int al_azar(mapa *m, int n)
-{
-	m->azar += 0x9e3779b9u;
-	return (int)(mezcla(m->azar) % (uint32_t)n);
-}
-
-static int entre(int v, int menor, int mayor)
-{
-	return v < menor ? menor : v > mayor ? mayor : v;
-}
-
-static int menor_de(int a, int b)
-{
-	return a < b ? a : b;
-}
-
-static int mayor_de(int a, int b)
-{
-	return a > b ? a : b;
-}
-
-static int raiz(int32_t v)
-{
-	int32_t r = 0, bit = 1 << 28;
-
-	while (bit > v)
-		bit >>= 2;
-	for (; bit; bit >>= 2) {
-		if (v >= r + bit) {
-			v -= r + bit;
-			r = (r >> 1) + bit;
-		} else {
-			r >>= 1;
-		}
-	}
-	return (int)r;
-}
-
-/* Paso suave de 0 a UNO. */
-static int suave(int t)
-{
-	return (int)(((uint32_t)(t * t) * (uint32_t)(3 * UNO - 2 * t)) >> 20);
-}
-
-static int nudo(uint32_t semilla, int x, int y)
-{
-	return (int)(mezcla(semilla + (uint32_t)x * 0x9e3779b1u + (uint32_t)y * 0x85ebca77u) >> 22);
-}
-
-/* Ruido de valores entre 0 y 1023, con un nudo cada `escala` celdas. */
-static int ruido_simple(uint32_t semilla, int x, int y, int escala)
-{
-	int cx = x / escala, cy = y / escala;
-	int fx = suave((x % escala) * UNO / escala), fy = suave((y % escala) * UNO / escala);
-	int a = nudo(semilla, cx, cy) * (UNO - fx) + nudo(semilla, cx + 1, cy) * fx;
-	int b = nudo(semilla, cx, cy + 1) * (UNO - fx) + nudo(semilla, cx + 1, cy + 1) * fx;
-
-	return (a / UNO * (UNO - fy) + b / UNO * fy) / UNO;
-}
-
-/* Suma de octavas, tambien entre 0 y 1023 y casi siempre cerca de 512. `campo`
- * separa los ruidos de un mismo mapa. */
-static int ruido(const mapa *m, uint32_t campo, int x, int y, int escala, int octavas)
-{
-	int suma = 0, pesos = 0, k;
-
-	for (k = 0; k < octavas && escala > 1; k++, escala /= 2) {
-		int peso = 1 << (octavas - 1 - k);
-
-		suma += peso * ruido_simple(m->semilla + campo * 0x1f123bb5u + (uint32_t)k * 0x5bd1e995u,
-			x, y, escala);
-		pesos += peso;
-	}
-	return pesos ? suma / pesos : 512;
-}
-
-/* Campos de ruido. */
-enum { R_COSTA = 1, R_COLINAS, R_RAMPA, R_LAGOS, R_ISLOTES, R_BOSQUE, R_CLASE, R_MANCHA };
-
-/* ---------------------------------------------------------------- geometria */
-
-static size_t celda(const mapa *m, int x, int y)
-{
-	return (size_t)y * (size_t)m->lado + (size_t)x;
-}
-
-/* 1 si el vertice (x, y) esta en el mapa. */
-static int hay_vertice(const mapa *m, int x, int y)
-{
-	int i = x + y - m->alto - 1, j = y - x + m->alto;
-
-	return i >= 0 && j >= 0 && i <= 2 * m->ancho && j <= 2 * m->alto;
-}
-
-/* 1 si la celda (x, y) esta entera en el mapa. */
-static int hay_celda(const mapa *m, int x, int y)
-{
-	int i = x + y - m->alto, j = y - x + m->alto; /* su centro */
-
-	return i >= 1 && j >= 1 && i < 2 * m->ancho && j < 2 * m->alto;
-}
-
-/* Menor y mayor altura de las esquinas de una celda que estan en el mapa. */
-static void alturas_celda(const mapa *m, int x, int y, int *baja, int *alta)
-{
-	int k;
-
-	*baja = TECHO + UNO;
-	*alta = FONDO - UNO;
-	for (k = 0; k < 4; k++) {
-		int vx = x + (k & 1), vy = y + (k >> 1), z;
-
-		if (!hay_vertice(m, vx, vy))
-			continue;
-		z = m->z[celda(m, vx, vy)];
-		if (z < *baja)
-			*baja = z;
-		if (z > *alta)
-			*alta = z;
-	}
-}
-
-/* Distancia de un vertice a un inicio, en medias celdas de la rejilla. */
-static int distancia_inicio(const mapa *m, int inicio, int x, int y)
-{
-	const int *c = m->inicio[inicio];
-	int di = x + y - 1 - c[0] - c[1], dj = y - x - (c[1] - c[0]);
-
-	return raiz(di * di + dj * dj);
-}
-
-/* La del inicio mas cercano. */
-static int distancia_menor(const mapa *m, int x, int y)
-{
-	int k, menor = distancia_inicio(m, 0, x, y);
-
-	for (k = 1; k < m->n_inicios; k++)
-		menor = menor_de(menor, distancia_inicio(m, k, x, y));
-	return menor;
-}
-
-/* 1 si dos bases son de bandos distintos. */
-static int son_rivales(const mapa *m, int a, int b)
-{
-	return a != b && (!m->bando[a] || m->bando[a] != m->bando[b]);
-}
-
-/* 1 si por la celda se puede andar: seca y sin risco. */
-static int caminable(const mapa *m, int x, int y)
-{
-	int baja, alta;
-
-	if (!hay_celda(m, x, y))
-		return 0;
-	alturas_celda(m, x, y, &baja, &alta);
-	return baja >= 0 && alta - baja < RISCO;
-}
-
 /* ------------------------------------------------------------------ relieve */
 
 /* Terrazas de las tierras altas: escalones con el borde cortado y, donde lo dice
  * `rampa`, en cuesta suave. */
-static int terraza(int n, int rampa)
+int mapgen_terraza(int n, int rampa)
 {
 	int t = (n - 400) * UNO / 105, nivel, resto, cortado, mezclado;
 
@@ -449,7 +239,7 @@ static int altura_forma(const mapa *m, int x, int y)
 	if (e <= 0)
 		return e < FONDO ? FONDO : e;
 	if (m->forma == EE_MAPGEN_TIERRAS_ALTAS) {
-		colinas = terraza(ruido(m, R_COLINAS, x, y, 44, 4), ruido(m, R_RAMPA, x, y, 18, 2));
+		colinas = mapgen_terraza(ruido(m, R_COLINAS, x, y, 44, 4), ruido(m, R_RAMPA, x, y, 18, 2));
 	} else {
 		int corte = m->forma == EE_MAPGEN_LLANURAS ? 700 : 610;
 
@@ -460,20 +250,41 @@ static int altura_forma(const mapa *m, int x, int y)
 	return menor_de(e + colinas * e / LLANO, TECHO);
 }
 
+/* Alturas antes de suavizar. Va por filas repartidas entre hilos: cada vertice sale solo de
+ * la semilla. */
+typedef struct {
+	const mapa *m;
+	int32_t *z;
+} fila_relieve;
+
+static void levanta_fila(void *datos, int y, int hilo)
+{
+	const fila_relieve *f = (const fila_relieve *)datos;
+	const mapa *m = f->m;
+	int x;
+
+	(void)hilo;
+	for (x = 0; x < m->lado; x++)
+		f->z[celda(m, x, y)] = !hay_vertice(m, x, y) ? 0 : m->nuevo ? mapgen_altura(m, x, y) :
+			altura_forma(m, x, y);
+}
+
 static void crea_relieve(mapa *m)
 {
-	int x, y, k, plano = 2 * m->radio_inicio;
-	int falda = m->forma == EE_MAPGEN_TIERRAS_ALTAS ? 28 : 10;
+	int x, y, k;
+	int falda = m->forma == EE_MAPGEN_TIERRAS_ALTAS ? 28 : m->nuevo && !mapgen_separa(m->forma) ?
+		14 : 10;
 	int32_t *antes = (int32_t *)ee_malloc((size_t)m->lado * (size_t)m->lado * sizeof *antes);
+	fila_relieve filas;
 
-	for (y = 0; y < m->lado; y++)
-		for (x = 0; x < m->lado; x++)
-			antes[celda(m, x, y)] = hay_vertice(m, x, y) ? altura_forma(m, x, y) : 0;
+	filas.m = m;
+	filas.z = antes;
+	ee_hilos_reparte(m->lado, levanta_fila, &filas);
 	/* se suavizan las aristas con los cuatro vecinos */
 	for (y = 0; y < m->lado; y++)
 		for (x = 0; x < m->lado; x++) {
 			static const int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
-			int z = antes[celda(m, x, y)], suma = 4 * z;
+			int z = antes[celda(m, x, y)], suma = 4 * z, plano = 2 * m->radio_inicio;
 
 			if (!hay_vertice(m, x, y))
 				continue;
@@ -481,6 +292,8 @@ static void crea_relieve(mapa *m)
 				suma += hay_vertice(m, x + dx[k], y + dy[k]) ?
 					antes[celda(m, x + dx[k], y + dy[k])] : z;
 			z = suma / 8;
+			if (m->nuevo && distancia_menor(m, x, y) < 3 * m->radio_inicio + falda)
+				plano += mapgen_vuelo_inicio(m, x, y);
 			/* llano de los inicios, con una falda hasta el terreno */
 			for (k = 0; k < m->n_inicios; k++) {
 				int r = distancia_inicio(m, k, x, y) - plano;
@@ -545,6 +358,8 @@ static int32_t *busca_camino(const mapa *m, int a, int b, size_t *n)
 					c += 60;
 				if (salto > 400 || salto < -400)
 					c += 40;
+				if (m->nuevo) /* que no vaya a regla */
+					c += entre((ruido(m, R_CAMINO, ox, oy, 18, 2) - 300) / 16, 0, 25);
 				if (!hay_celda(m, ox + 4, oy) || !hay_celda(m, ox - 4, oy) ||
 					!hay_celda(m, ox, oy + 4) || !hay_celda(m, ox, oy - 4))
 					c += 30;
@@ -735,7 +550,7 @@ static int bases_en_regla(const mapa *m)
 	size_t total = (size_t)m->lado * (size_t)m->lado;
 	int32_t *pila = (int32_t *)ee_malloc(total * sizeof *pila);
 	unsigned char *visto = (unsigned char *)ee_calloc(total, 1);
-	int islas = m->forma == EE_MAPGEN_ISLAS, a, b, bien = 1;
+	int islas = mapgen_separa(m->forma), a, b, bien = 1;
 
 	for (a = 0; bien && a < (islas ? m->n_inicios - 1 : 1); a++) {
 		if (a)
@@ -827,9 +642,11 @@ static void recursos_de_inicio(mapa *m)
 	}
 	for (k = 0; k < 6; k++) {
 		int rumbo = giro + 4 * k, que = orden[k], cuadrante = rumbo / 6, a = rumbo % 6;
+		int lado_arboleda = m->antiguo ? 5 : 7, en_arboleda = m->antiguo ? 14 : 30;
+		int celdas = lado_arboleda * lado_arboleda;
 		int lejos = que == COMIDA ? 8 : que < 4 ? 10 : 12, clase = 0, t, dx, dy, i;
 		int c = cosenos[a], s = cosenos[6 - a];
-		int corona[24][2], n_corona = 0;
+		int corona[48][2], n_corona = 0;
 
 		for (i = 0; i < cuadrante; i++) {
 			t = c;
@@ -838,16 +655,16 @@ static void recursos_de_inicio(mapa *m)
 		}
 		dx = c * lejos / UNO;
 		dy = s * lejos / UNO;
-		if (que >= 4) { /* arboleda: 14 de las 24 celdas alrededor de su centro */
+		if (que >= 4) { /* arboleda: algo mas de la mitad de las celdas alrededor de su centro */
 			clase = al_azar(m, 2);
-			for (i = 0; i < 25; i++) {
-				if (i == 12)
+			for (i = 0; i < celdas; i++) {
+				if (i == celdas / 2)
 					continue;
-				corona[n_corona][0] = i % 5 - 2;
-				corona[n_corona++][1] = i / 5 - 2;
+				corona[n_corona][0] = i % lado_arboleda - lado_arboleda / 2;
+				corona[n_corona++][1] = i / lado_arboleda - lado_arboleda / 2;
 			}
-			for (i = 0; i < 14; i++) {
-				int otro = i + al_azar(m, 24 - i);
+			for (i = 0; i < en_arboleda; i++) {
+				int otro = i + al_azar(m, n_corona - i);
 
 				for (t = 0; t < 2; t++) {
 					int v = corona[i][t];
@@ -864,7 +681,7 @@ static void recursos_de_inicio(mapa *m)
 			if (que < 4)
 				pon_grupo(m, que, x, y, que == COMIDA ? 6 : 2, lado & 1);
 			else
-				for (i = 0; i < 14; i++)
+				for (i = 0; i < en_arboleda; i++)
 					pon_arbol(m, clase, x + signo * corona[i][0], y + signo * corona[i][1]);
 		}
 	}
@@ -880,7 +697,7 @@ static int cabe_grupo(const mapa *m, int x, int y)
 			int b, a;
 
 			if (x + dx < 0 || y + dy < 0 || !hay_celda(m, x + dx, y + dy) ||
-				(m->marca[celda(m, x + dx, y + dy)] & (OCUPADA | RESERVADA | INICIO)))
+				(m->marca[celda(m, x + dx, y + dy)] & (OCUPADA | RESERVADA | INICIO | CORTA)))
 				return 0;
 			alturas_celda(m, x + dx, y + dy, &b, &a);
 			if (b < baja)
@@ -902,9 +719,12 @@ static void recursos_repartidos(mapa *m)
 	int recurso;
 
 	for (recurso = 0; recurso < N_RECURSOS; recurso++) {
-		int faltan = menor_de((int)(m->tierra / (size_t)cada[recurso]) + 2, MAX_GRUPOS);
-		int cerca = m->ancho > LADO_RALO ? 12 * m->n_inicios : 0, intento, limite = 4000 + 4 * faltan;
+		int faltan = menor_de((int)(m->tierra / (size_t)cada[recurso]) + 2,
+			m->antiguo ? MAX_GRUPOS_ANTIGUO : MAX_GRUPOS);
+		int cerca = m->ancho > LADO_RALO ? 12 * m->n_inicios : 0, intento, limite;
 
+		/* en la montana pocos sitios valen */
+		limite = 4000 + (m->antiguo ? 4 : 12) * faltan;
 		for (intento = 0; faltan > 0 && intento < limite; intento++) {
 			int x = al_azar(m, m->lado), y = al_azar(m, m->lado);
 			int cuantos = recurso == COMIDA ? 4 + al_azar(m, 3) : 1 + al_azar(m, 3);
@@ -933,6 +753,93 @@ static void recursos_repartidos(mapa *m)
 	}
 }
 
+static int base_cercana(const mapa *m, int x, int y)
+{
+	int k, r, menor = distancia_inicio(m, 0, x, y), cual = 0;
+
+	for (k = 1; k < m->n_inicios; k++) {
+		r = distancia_inicio(m, k, x, y);
+		if (r < menor) {
+			menor = r;
+			cual = k;
+		}
+	}
+	return cual;
+}
+
+#define ZONA_GRUPO 14 /* lado de los cuadros en los que se procura un solo grupo */
+
+/* Recursos por el resto del mapa, con la misma cuenta para cada jugador: los que tiene mas
+ * cerca que nadie. Los primeros de cada uno van al salir de su base. 1 si salen parejos. */
+static int recursos_por_jugador(mapa *m)
+{
+	/* celdas de tierra por cada grupo; son mayores y menos que los de antes */
+	static const int cada[N_RECURSOS] = { 5600, 4900, 4900, 3600 };
+	int zonas = m->lado / ZONA_GRUPO + 1, recurso, k;
+	unsigned char *tomada = (unsigned char *)ee_calloc((size_t)zonas * (size_t)zonas, 1);
+	int proximos = m->ancho > LADO_RALO ? 12 : 2, suyos[EE_MAPGEN_JUGADORES] = { 0 }, menos, mas;
+	size_t o;
+
+
+	for (recurso = 0; recurso < N_RECURSOS; recurso++) {
+		int total = menor_de((int)(m->tierra / (size_t)cada[recurso]) + 2, MAX_GRUPOS);
+		int faltan[EE_MAPGEN_JUGADORES], quedan = 0, intento, limite;
+
+		for (k = 0; k < m->n_inicios; k++) {
+			int puestos = 0, alcance = m->radio_inicio + (m->ancho > LADO_RALO ? CERCA_DE_INICIO : 28);
+
+			faltan[k] = mayor_de(1, (total + m->n_inicios - 1) / m->n_inicios);
+			for (intento = 0; intento < 900 && puestos < proximos && faltan[k] > 0; intento++) {
+				int x = m->inicio[k][0] + al_azar(m, 2 * alcance + 1) - alcance;
+				int y = m->inicio[k][1] + al_azar(m, 2 * alcance + 1) - alcance;
+				int cuantos = recurso == COMIDA ? 4 + al_azar(m, 3) : 2 + al_azar(m, 2);
+
+				if (!cabe_grupo(m, x, y) || base_cercana(m, x, y) != k ||
+					(tomada[y / ZONA_GRUPO * zonas + x / ZONA_GRUPO] && intento < 600))
+					continue;
+				pon_grupo(m, recurso, x, y, cuantos, 0);
+				tomada[y / ZONA_GRUPO * zonas + x / ZONA_GRUPO] = 1;
+				puestos++;
+				faltan[k]--;
+			}
+			quedan += faltan[k];
+		}
+		/* los demas, donde caigan; si a uno no le caben en lo suyo, al final va en otro sitio */
+		limite = 6000 + 30 * quedan;
+		for (intento = 0; quedan > 0 && intento < limite; intento++) {
+			int x = al_azar(m, m->lado), y = al_azar(m, m->lado);
+			int cuantos = recurso == COMIDA ? 4 + al_azar(m, 3) : 2 + al_azar(m, 2);
+			unsigned char *zona = &tomada[y / ZONA_GRUPO * zonas + x / ZONA_GRUPO];
+
+			if ((*zona && intento < limite / 2) || !cabe_grupo(m, x, y))
+				continue;
+			k = base_cercana(m, x, y);
+			if (faltan[k] <= 0 && intento < limite * 3 / 4)
+				continue;
+			if (faltan[k] <= 0) {
+				for (k = 0; faltan[k] <= 0; k++)
+					;
+			}
+			pon_grupo(m, recurso, x, y, cuantos, 0);
+			*zona = 1;
+			faltan[k]--;
+			quedan--;
+		}
+	}
+	free(tomada);
+	/* las de los inicios tambien cuentan; ya hay arboles de sus arboledas */
+	for (o = 0; o < m->n_objetos; o++)
+		if (m->objetos[o].id == id_recurso[PIEDRA] || m->objetos[o].id == id_recurso[ORO] ||
+			m->objetos[o].id == id_recurso[HIERRO] || m->objetos[o].id == id_recurso[COMIDA])
+			suyos[base_cercana(m, m->objetos[o].x, m->objetos[o].y)]++;
+	menos = mas = suyos[0];
+	for (k = 1; k < m->n_inicios; k++) {
+		menos = menor_de(menos, suyos[k]);
+		mas = mayor_de(mas, suyos[k]);
+	}
+	return menos * 5 >= mas * 3;
+}
+
 /* Corte del ruido que deja por encima `quiero` elementos. */
 static int corte_de(const size_t cuenta[UNO], size_t quiero)
 {
@@ -952,10 +859,113 @@ static int cabe_arbol(const mapa *m, int x, int y)
 	int baja, alta;
 
 	if (!hay_celda(m, x, y) ||
-		(m->marca[celda(m, x, y)] & (OCUPADA | RESERVADA | INICIO)))
+		(m->marca[celda(m, x, y)] & (OCUPADA | RESERVADA | INICIO | CORTA)))
 		return 0;
 	alturas_celda(m, x, y, &baja, &alta);
 	return baja >= 100 && alta - baja < RISCO;
+}
+
+#define NADA (-1)
+#define CASI_IGUAL 60 /* medias celdas en las que el corte pasa del de una base al de otra */
+
+typedef struct {
+	const mapa *m;
+	int16_t *campo; /* ruido de 0 a UNO - 1, mas UNO por la base mas cercana; NADA si no cabe */
+	int escala, favor;
+} fila_bosque;
+
+static void mira_fila(void *datos, int y, int hilo)
+{
+	const fila_bosque *f = (const fila_bosque *)datos;
+	const mapa *m = f->m;
+	int x;
+
+	(void)hilo;
+	for (x = 0; x < m->lado; x++) {
+		int v = NADA;
+
+		if (cabe_arbol(m, x, y)) {
+			int k = base_cercana(m, x, y);
+
+			v = ruido(m, R_BOSQUE, x, y, f->escala, 4);
+			if (m->ancho > LADO_RALO) {
+				int r = distancia_inicio(m, k, x, y);
+
+				if (r < 2 * CERCA_DE_INICIO)
+					v = menor_de(v + menor_de(f->favor, 2 * CERCA_DE_INICIO - r), UNO - 1);
+			}
+			v += k * UNO;
+		}
+		f->campo[celda(m, x, y)] = (int16_t)v;
+	}
+}
+
+/* Bosques con la misma madera para cada jugador, espesos por dentro y ralos en el borde. */
+static void planta_por_jugador(mapa *m)
+{
+	size_t (*cuenta)[UNO] = (size_t (*)[UNO])ee_calloc((size_t)m->n_inicios, sizeof *cuenta);
+	size_t sitios[EE_MAPGEN_JUGADORES] = { 0 };
+	size_t arboles = m->tierra / 1000 * (size_t)m->bio->arboles_por_mil;
+	int corte[EE_MAPGEN_JUGADORES], x, y, k, sueltos;
+	fila_bosque filas;
+
+	filas.m = m;
+	filas.escala = entre(m->ancho / 7, 26, 80);
+	filas.favor = arboles > MAX_ARBOLES_MAPA ?
+		(int)(200 * (arboles - MAX_ARBOLES_MAPA) / arboles) : 0;
+	filas.campo = (int16_t *)ee_malloc((size_t)m->lado * (size_t)m->lado * sizeof *filas.campo);
+	if (arboles > MAX_ARBOLES_MAPA)
+		arboles = MAX_ARBOLES_MAPA;
+	ee_hilos_reparte(m->lado, mira_fila, &filas);
+	for (y = 0; y < m->lado; y++)
+		for (x = 0; x < m->lado; x++) {
+			int v = filas.campo[celda(m, x, y)];
+
+			if (v == NADA)
+				continue;
+			cuenta[v / UNO][v % UNO]++;
+			sitios[v / UNO]++;
+		}
+	/* con arbol en dos de cada tres celdas, y sin llenar mas de la mitad de lo de nadie */
+	for (k = 0; k < m->n_inicios; k++)
+		corte[k] = corte_de(cuenta[k], (size_t)menor_de(
+			(int)(arboles * 100 / 68 / (size_t)m->n_inicios), (int)(sitios[k] / 100 * 48)));
+	for (y = 0; y < m->lado; y++)
+		for (x = 0; x < m->lado; x++) {
+			int v = filas.campo[celda(m, x, y)], c, dentro, otra, r;
+
+			if (v == NADA)
+				continue;
+			k = v / UNO;
+			v %= UNO;
+			c = corte[k];
+			/* junto a la linea con otra base, a medias entre los dos cortes */
+			r = distancia_inicio(m, k, x, y);
+			for (otra = 0; otra < m->n_inicios; otra++) {
+				int hueco;
+
+				if (otra == k || corte[otra] == corte[k])
+					continue;
+				hueco = distancia_inicio(m, otra, x, y) - r;
+				if (hueco < CASI_IGUAL)
+					c += (corte[otra] - corte[k]) * (CASI_IGUAL - hueco) / (2 * CASI_IGUAL);
+			}
+			dentro = v - c;
+			if (dentro < 0)
+				continue;
+			if (dentro > 12)
+				m->marca[celda(m, x, y)] |= SUELO_BOSQUE;
+			if (al_azar(m, 100) < entre(38 + dentro, 38, 86))
+				pon_arbol(m, clase_de_bosque(m, x, y), x, y);
+		}
+	free(filas.campo);
+	free(cuenta);
+	for (sueltos = (int)(arboles / 25); sueltos > 0; sueltos--) {
+		x = al_azar(m, m->lado);
+		y = al_azar(m, m->lado);
+		if (cabe_arbol(m, x, y))
+			pon_objeto(m, m->bio->arbol[clase_de_bosque(m, x, y)][al_azar(m, 3)], x, y);
+	}
 }
 
 static void planta_bosques(mapa *m)
@@ -963,8 +973,20 @@ static void planta_bosques(mapa *m)
 	size_t cuenta[2][UNO], sitios[2] = { 0, 0 }, arboles;
 	int16_t *campo = (int16_t *)ee_malloc((size_t)m->lado * (size_t)m->lado * sizeof *campo);
 	/* manchas mayores en los mapas grandes, donde hay menos bosque por celda */
-	int x, y, k, corte[2], sueltos, escala = entre(m->ancho / 26, 20, 60);
+	int x, y, k, corte[2], sueltos, escala = m->antiguo ? entre(m->ancho / 26, 20, 60) :
+		entre(m->ancho / 7, 26, 80);
+	/* de las celdas de un bosque, las que llevan arbol; y hasta donde pueden llenar la tierra */
+	int espeso = m->antiguo ? 55 : 72, lleno = m->antiguo ? 60 : 45;
+	/* lo que se favorece el alrededor de los inicios, segun lo que haya que ralear */
+	int favor = 200;
 
+	arboles = m->tierra / 1000 * (size_t)(m->antiguo ? m->bio->arboles_antes :
+		m->bio->arboles_por_mil);
+	if (!m->antiguo)
+		favor = arboles > MAX_ARBOLES_MAPA ?
+			(int)(200 * (arboles - MAX_ARBOLES_MAPA) / arboles) : 0;
+	if (arboles > (size_t)(m->antiguo ? MAX_ARBOLES_ANTIGUO : MAX_ARBOLES_MAPA))
+		arboles = (size_t)(m->antiguo ? MAX_ARBOLES_ANTIGUO : MAX_ARBOLES_MAPA);
 	memset(cuenta, 0, sizeof cuenta);
 	for (y = 0; y < m->lado; y++)
 		for (x = 0; x < m->lado; x++) {
@@ -975,9 +997,9 @@ static void planta_bosques(mapa *m)
 				if (m->ancho > LADO_RALO) {
 					int r = distancia_menor(m, x, y);
 
-					/* hasta 200 mas junto a los inicios: ahi el bosque es el normal */
+					/* mas alto junto a los inicios: ahi el bosque es el normal */
 					if (r < 2 * CERCA_DE_INICIO)
-						v = menor_de(v + menor_de(200, 2 * CERCA_DE_INICIO - r), UNO - 1);
+						v = menor_de(v + menor_de(favor, 2 * CERCA_DE_INICIO - r), UNO - 1);
 				}
 				k = x + y > m->centro;
 				cuenta[k][v]++;
@@ -985,15 +1007,11 @@ static void planta_bosques(mapa *m)
 			}
 			campo[celda(m, x, y)] = (int16_t)v;
 		}
-	arboles = m->tierra / 1000 * (size_t)m->bio->arboles_por_mil;
-	if (arboles > MAX_ARBOLES_MAPA)
-		arboles = MAX_ARBOLES_MAPA;
-	/* se planta algo mas de la mitad de las celdas de un bosque */
 	/* cada equipo tiene en su mitad la misma madera: el corte pasa de uno a otro
 	 * poco a poco por el centro */
 	for (k = 0; k < 2; k++)
-		corte[k] = corte_de(cuenta[k], (size_t)menor_de((int)(arboles * 50 / 55),
-			(int)(sitios[k] * 6 / 10)));
+		corte[k] = corte_de(cuenta[k], (size_t)menor_de((int)(arboles * 50 / (size_t)espeso),
+			(int)(sitios[k] * (size_t)lleno / 100)));
 	for (y = 0; y < m->lado; y++)
 		for (x = 0; x < m->lado; x++) {
 			int peso = entre((x + y - m->centro) * 2 + m->ancho / 2, 0, m->ancho);
@@ -1002,7 +1020,7 @@ static void planta_bosques(mapa *m)
 				(corte[0] * (m->ancho - peso) + corte[1] * peso) / m->ancho)
 				continue;
 			m->marca[celda(m, x, y)] |= SUELO_BOSQUE;
-			if (al_azar(m, 100) < 55)
+			if (al_azar(m, 100) < espeso)
 				pon_arbol(m, clase_de_bosque(m, x, y), x, y);
 		}
 	free(campo);
@@ -1014,9 +1032,95 @@ static void planta_bosques(mapa *m)
 	}
 }
 
+/* 1 si cabe un banco de peces: hondo donde van y con mar alrededor, que los estanques no
+ * admiten puerto. */
+static int cabe_banco(const mapa *m, int x, int y)
+{
+	static const int lejos[8][2] = { { 9, 0 }, { 6, 6 }, { 0, 9 }, { -6, 6 }, { -9, 0 },
+		{ -6, -6 }, { 0, -9 }, { 6, -6 } };
+	int dx, dy, k, baja, alta, mar = 0;
+
+	for (dy = -2; dy <= 2; dy++)
+		for (dx = -2; dx <= 2; dx++) {
+			if (!hay_celda(m, x + dx, y + dy) ||
+				(m->marca[celda(m, x + dx, y + dy)] & (OCUPADA | RESERVADA)))
+				return 0;
+			alturas_celda(m, x + dx, y + dy, &baja, &alta);
+			if (alta > -300)
+				return 0;
+		}
+	for (k = 0; k < 8; k++) {
+		if (!hay_celda(m, x + lejos[k][0], y + lejos[k][1]))
+			continue;
+		alturas_celda(m, x + lejos[k][0], y + lejos[k][1], &baja, &alta);
+		mar += alta < 0;
+	}
+	return mar >= 6;
+}
+
+/* De cuatro a seis peces juntos. */
+static void pon_banco(mapa *m, int x, int y, int cuantos, int signo)
+{
+	static const signed char sitio[6][2] = {
+		{ 0, 0 }, { 2, 1 }, { -1, 2 }, { -2, -1 }, { 1, -2 }, { -2, 1 }
+	};
+	int k, dx, dy;
+
+	for (k = 0; k < cuantos; k++)
+		pon_objeto(m, ID_PEZ, x + signo * sitio[k][0], y + signo * sitio[k][1]);
+	/* el siguiente, un poco mas alla */
+	for (dy = -4; dy <= 4; dy++)
+		for (dx = -4; dx <= 4; dx++)
+			if (hay_celda(m, x + dx, y + dy))
+				m->marca[celda(m, x + dx, y + dy)] |= RESERVADA;
+}
+
+/* Dos bancos en el mar mas cercano a cada inicio, si lo tiene, y los demas repartidos con su
+ * reflejo al otro lado. */
+static void pon_peces(mapa *m)
+{
+	int faltan = menor_de((int)(m->agua / 1600) + 2, MAX_BANCOS), k, n, intento;
+
+	for (k = 0; k < m->n_inicios; k++)
+		for (n = 0; n < 2; n++) {
+			int mejor = BANCO_LEJOS, bx = 0, by = 0, dx, dy;
+
+			for (dy = -BANCO_LEJOS; dy <= BANCO_LEJOS; dy++)
+				for (dx = -BANCO_LEJOS; dx <= BANCO_LEJOS; dx++) {
+					int x = m->inicio[k][0] + dx, y = m->inicio[k][1] + dy, r;
+
+					if (x < 0 || y < 0 || x >= m->lado || y >= m->lado)
+						continue;
+					r = distancia_inicio(m, k, x, y);
+					if (r < mejor && cabe_banco(m, x, y)) {
+						mejor = r;
+						bx = x;
+						by = y;
+					}
+				}
+			if (mejor < BANCO_LEJOS)
+				pon_banco(m, bx, by, 5, 1);
+		}
+	for (intento = 0; faltan > 0 && intento < 2000 + 60 * faltan; intento++) {
+		int x = al_azar(m, m->lado), y = al_azar(m, m->lado), cuantos = 4 + al_azar(m, 3);
+
+		if (!hay_celda(m, x, y) || !cabe_banco(m, x, y))
+			continue;
+		pon_banco(m, x, y, cuantos, 1);
+		faltan--;
+		x = m->centro - x;
+		y = m->centro - y;
+		if (cabe_banco(m, x, y)) {
+			pon_banco(m, x, y, cuantos, -1);
+			faltan--;
+		}
+	}
+}
+
 static void pon_adornos(mapa *m)
 {
-	int n = 0, faltan = menor_de((int)(m->tierra / 70), MAX_ADORNOS_MAPA), peces, k;
+	int n = 0, faltan = menor_de((int)(m->tierra / 70), m->antiguo ? MAX_ADORNOS_ANTIGUO : MAX_ADORNOS_MAPA);
+	int peces, k;
 
 	while (n < MAX_ADORNOS && m->bio->adorno[n].id)
 		n++;
@@ -1038,8 +1142,12 @@ static void pon_adornos(mapa *m)
 	}
 	if (m->bio->espacio)
 		return;
-	/* bancos de peces en lo hondo */
-	peces = menor_de(m->ancho * m->alto / 1500, MAX_PECES);
+	if (!m->antiguo) {
+		pon_peces(m);
+		return;
+	}
+	/* peces sueltos en lo hondo */
+	peces = menor_de(m->ancho * m->alto / 1500, MAX_PECES_ANTIGUO);
 	for (k = 0; k < 40 * peces && peces > 0; k++) {
 		int x = al_azar(m, m->lado), y = al_azar(m, m->lado), baja, alta;
 
@@ -1081,11 +1189,62 @@ static int marca_cerca(const mapa *m, int x, int y, int marca)
 	return 0;
 }
 
+typedef struct {
+	mapa *m;
+	int corte[MAX_MANCHAS];
+} fila_suelo;
+
+static void pinta_fila_suelo(void *datos, int y, int hilo)
+{
+	const fila_suelo *f = (const fila_suelo *)datos;
+	mapa *m = f->m;
+	const bioma *b = m->bio;
+	int x, k;
+
+	(void)hilo;
+	for (x = 0; x < m->lado; x++) {
+		int baja, alta, tipo = b->base;
+
+		if (!hay_vertice(m, x, y))
+			continue;
+		alturas_celda(m, x, y, &baja, &alta);
+		if (b->espacio && m->z[celda(m, x, y)] < 0) {
+			/* el vacio va con su vertice, como en los escenarios */
+			tipo = b->hondo;
+		} else if (!b->espacio && baja < HONDO) {
+			tipo = b->hondo;
+		} else if (junto_al_agua(m, x, y) && !(m->marca[celda(m, x, y)] & CORTA)) {
+			tipo = b->orilla;
+		} else if (alta - baja >= RISCO) {
+			/* los dos dibujos de risco, por tramos */
+			tipo = b->risco[ruido(m, R_RAMPA, x, y, 12, 1) > 700 ? 0 : 1];
+		} else if (m->nuevo && baja < entre(ruido(m, R_PLAYA, x, y, 14, 2) - 330, 0, 400)) {
+			tipo = b->orilla; /* playas mas anchas a trechos */
+		} else if (m->marca[celda(m, x, y)] & SUELO_MINA) {
+			tipo = b->mina;
+		} else if (marca_cerca(m, x, y, SUELO_BOSQUE)) {
+			tipo = b->bosque;
+		} else if (alta > 5200) {
+			tipo = b->alto;
+		} else {
+			for (k = 0; k < MAX_MANCHAS && b->mancha[k].por_ciento; k++)
+				if (ruido(m, R_MANCHA + (uint32_t)k, x, y, 16, 3) >= f->corte[k]) {
+					tipo = b->mancha[k].tipo;
+					break;
+				}
+		}
+		m->tipo[celda(m, x, y)] = (unsigned char)tipo;
+	}
+}
+
 static void pinta_suelos(mapa *m)
 {
 	const bioma *b = m->bio;
 	size_t cuenta[UNO];
-	int corte[MAX_MANCHAS], k, x, y;
+	int k, x, y;
+	fila_suelo filas;
+
+	filas.m = m;
 
 	/* las manchas se cortan para que ocupen su parte de la tierra */
 	for (k = 0; k < MAX_MANCHAS && b->mancha[k].por_ciento; k++) {
@@ -1099,40 +1258,9 @@ static void pinta_suelos(mapa *m)
 					cuenta[ruido(m, R_MANCHA + (uint32_t)k, x, y, 16, 3)]++;
 					total++;
 				}
-		corte[k] = corte_de(cuenta, total * b->mancha[k].por_ciento / 100);
+		filas.corte[k] = corte_de(cuenta, total * b->mancha[k].por_ciento / 100);
 	}
-	for (y = 0; y < m->lado; y++)
-		for (x = 0; x < m->lado; x++) {
-			int baja, alta, tipo = b->base;
-
-			if (!hay_vertice(m, x, y))
-				continue;
-			alturas_celda(m, x, y, &baja, &alta);
-			if (b->espacio && m->z[celda(m, x, y)] < 0) {
-				/* el vacio va con su vertice, como en los escenarios */
-				tipo = b->hondo;
-			} else if (!b->espacio && baja < HONDO) {
-				tipo = b->hondo;
-			} else if (junto_al_agua(m, x, y)) {
-				tipo = b->orilla;
-			} else if (alta - baja >= RISCO) {
-				/* los dos dibujos de risco, por tramos */
-				tipo = b->risco[ruido(m, R_RAMPA, x, y, 12, 1) > 700 ? 0 : 1];
-			} else if (m->marca[celda(m, x, y)] & SUELO_MINA) {
-				tipo = b->mina;
-			} else if (marca_cerca(m, x, y, SUELO_BOSQUE)) {
-				tipo = b->bosque;
-			} else if (alta > 5200) {
-				tipo = b->alto;
-			} else {
-				for (k = 0; k < MAX_MANCHAS && b->mancha[k].por_ciento; k++)
-					if (ruido(m, R_MANCHA + (uint32_t)k, x, y, 16, 3) >= corte[k]) {
-						tipo = b->mancha[k].tipo;
-						break;
-					}
-			}
-			m->tipo[celda(m, x, y)] = (unsigned char)tipo;
-		}
+	ee_hilos_reparte(m->lado, pinta_fila_suelo, &filas);
 }
 
 /* ------------------------------------------------------------------ bloques */
@@ -1200,7 +1328,8 @@ static void monta_terreno(const mapa *m, ee_scn_block *bloque)
 			/* el espacio esta a la altura 0 */
 			pon_f32(d + 12 + k * EE_SCN_RECORD, m->bio->espacio && m->z[c] < 0 ? 0.0f :
 				(float)m->z[c] / (float)UNO);
-			pon_u16(d + capa2 + 8 + k * 2, m->tipo[c] | (bits_de_agua(m, x, y) << 8));
+			pon_u16(d + capa2 + 8 + k * 2, m->tipo[c] | (bits_de_agua(m, x, y) << 8) |
+				(m->marca[c] & CORTA ? EE_SCN_CORTA : 0u));
 			k++;
 		}
 }
@@ -1280,6 +1409,63 @@ static void monta_mundo(const mapa *m, ee_scn_block *bloque)
 	}
 }
 
+/* ------------------------------------------------------------------- riscos */
+
+/* Marca los riscos y cierra lo alto a lo que no se sube: cada trozo por el que se anda tiene
+ * una base o da al agua, que por ahi si se llega. */
+static void cierra_altos(mapa *m)
+{
+	size_t total = (size_t)m->lado * (size_t)m->lado, o;
+	int32_t *trozo = (int32_t *)ee_malloc(total * sizeof *trozo);
+	int k;
+
+	for (o = 0; o < total; o++) {
+		int x = (int)(o % (size_t)m->lado), y = (int)(o / (size_t)m->lado), baja, alta;
+
+		if (!hay_celda(m, x, y))
+			continue;
+		alturas_celda(m, x, y, &baja, &alta);
+		if (baja >= 0 && alta - baja >= RISCO)
+			m->marca[o] |= CORTA;
+	}
+	for (o = 0; o < total; o++) {
+		size_t van = 0, n = 0;
+		int abierto = 0;
+
+		if ((m->marca[o] & (VISTA | CORTA)) || !caminable(m, (int)(o % (size_t)m->lado),
+			(int)(o / (size_t)m->lado)))
+			continue;
+		trozo[n++] = (int32_t)o;
+		m->marca[o] |= VISTA;
+		while (van < n) {
+			int32_t v = trozo[van++];
+			int d;
+
+			for (k = 0; k < m->n_inicios; k++)
+				abierto |= v == (int32_t)celda(m, m->inicio[k][0], m->inicio[k][1]);
+			for (d = 0; d < 4; d++) {
+				int x = v % m->lado + vecino[d][0], y = v / m->lado + vecino[d][1];
+				size_t c;
+
+				if (!hay_celda(m, x, y))
+					continue;
+				c = celda(m, x, y);
+				if (m->marca[c] & (VISTA | CORTA))
+					continue;
+				if (!caminable(m, x, y)) {
+					abierto = 1; /* da al agua */
+					continue;
+				}
+				m->marca[c] |= VISTA;
+				trozo[n++] = (int32_t)c;
+			}
+		}
+		for (van = 0; !abierto && van < n; van++)
+			m->marca[trozo[van]] |= CORTA;
+	}
+	free(trozo);
+}
+
 /* ------------------------------------------------------------------ interfaz */
 
 /* Un intento de mapa. 0 si cumple lo prometido en la cabecera. */
@@ -1292,9 +1478,9 @@ static int intenta(mapa *m)
 	memset(m->tipo, 0, total);
 	memset(m->marca, 0, total);
 	m->n_objetos = 0;
-	m->tierra = 0;
+	m->tierra = m->agua = 0;
 	crea_relieve(m);
-	if (m->forma != EE_MAPGEN_ISLAS)
+	if (!mapgen_separa(m->forma))
 		abre_caminos(m);
 	for (y = 0; y < m->lado; y++)
 		for (x = 0; x < m->lado; x++) {
@@ -1304,17 +1490,30 @@ static int intenta(mapa *m)
 				continue;
 			alturas_celda(m, x, y, &baja, &alta);
 			m->tierra += baja >= 0;
+			m->agua += alta < 0;
 			for (k = 0; k < m->n_inicios; k++) {
 				const int *c = m->inicio[k];
 				int di = x + y - c[0] - c[1], dj = y - x - (c[1] - c[0]);
 
-				if (di * di + dj * dj <= 4 * m->radio_inicio * m->radio_inicio)
+				int r = 2 * m->radio_inicio;
+
+				if (m->nuevo && di * di + dj * dj <= 9 * m->radio_inicio * m->radio_inicio)
+					r += mapgen_vuelo_inicio(m, x, y);
+				if (di * di + dj * dj <= r * r)
 					m->marca[celda(m, x, y)] |= INICIO;
 			}
 		}
+	if (m->nuevo)
+		cierra_altos(m);
 	recursos_de_inicio(m);
-	recursos_repartidos(m);
-	planta_bosques(m);
+	if (m->nuevo) {
+		if (!recursos_por_jugador(m) && m->exigente)
+			return -1;
+		planta_por_jugador(m);
+	} else {
+		recursos_repartidos(m);
+		planta_bosques(m);
+	}
 	pon_adornos(m);
 	pinta_suelos(m);
 	return bases_en_regla(m) ? 0 : -1;
@@ -1352,7 +1551,7 @@ int ee_mapgen_caben(int tamano, int forma)
 	static const int aliados[EE_MAPGEN_JUGADORES] = { 1, 1, 1, 1, 2, 2, 2, 2 };
 	int lado = ee_mapgen_lado(tamano), n;
 	/* entre rivales caben los dos llanos y, en las islas, tambien el mar */
-	float rival = (float)(2 * radio_de(lado) + (forma == EE_MAPGEN_ISLAS ? 14 + lado / 40 : 0));
+	float rival = (float)(2 * radio_de(lado) + (mapgen_separa(forma) ? 14 + lado / 40 : 0));
 	float aliado = 20.0f;
 
 	if (!lado)
@@ -1396,16 +1595,19 @@ int ee_mapgen_crea(const ee_mapgen_config *config, ee_scn *salida)
 {
 	mapa m;
 	size_t total;
-	int intento, rc = -1;
+	int intento, intentos, rc = -1;
 
 	if (!config || !salida || !ee_mapgen_lado(config->tamano) || config->bioma < 0 ||
 		config->bioma >= EE_MAPGEN_BIOMAS || config->forma < 0 ||
-		config->forma >= EE_MAPGEN_FORMAS)
+		config->forma >= EE_MAPGEN_FORMAS || config->antiguo < 0 ||
+		config->antiguo >= EE_MAPGEN_ANTIGUOS || (config->antiguo && config->forma > EE_MAPGEN_LLANURAS))
 		return -1;
 	memset(salida, 0, sizeof *salida);
 	memset(&m, 0, sizeof m);
 	m.bio = &biomas[config->bioma];
 	m.forma = config->forma;
+	m.antiguo = config->antiguo == EE_MAPGEN_PRIMERO;
+	m.nuevo = config->antiguo == EE_MAPGEN_ACTUAL;
 	m.ancho = m.alto = ee_mapgen_lado(config->tamano);
 	m.centro = m.ancho + m.alto;
 	m.lado = m.centro + 1;
@@ -1417,12 +1619,14 @@ int ee_mapgen_crea(const ee_mapgen_config *config, ee_scn *salida)
 	m.tipo = (unsigned char *)ee_malloc(total);
 	m.marca = (unsigned char *)ee_malloc(total);
 	m.objetos = (objeto *)ee_malloc(MAX_OBJETOS * sizeof *m.objetos);
-	for (intento = 0; intento < INTENTOS && rc != 0; intento++) {
+	intentos = m.nuevo && m.ancho <= 200 ? INTENTOS_PEQUENO : INTENTOS;
+	for (intento = 0; intento < intentos && rc != 0; intento++) {
 		/* el bioma no entra: con la misma semilla sale la misma costa (salvo en el
 		 * espacio, que tiene otros huecos) */
 		m.semilla = mezcla(config->semilla ^ mezcla((uint32_t)(tamanos[config->tamano].codigo * 64 +
 			config->forma) + (uint32_t)intento * 0x9e3779b9u));
 		m.azar = mezcla(m.semilla ^ 0xa5a5a5a5u);
+		m.exigente = intento < intentos - 2;
 		rc = intenta(&m);
 	}
 	if (rc == 0) {
@@ -1459,6 +1663,11 @@ const char *ee_mapgen_nombre_bioma(int i)
 const char *ee_mapgen_nombre_forma(int i)
 {
 	return i >= 0 && i < EE_MAPGEN_FORMAS ? formas[i] : NULL;
+}
+
+int ee_mapgen_separa(int forma)
+{
+	return mapgen_separa(forma);
 }
 
 int ee_mapgen_bioma_expansion(int i)

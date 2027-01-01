@@ -36,6 +36,8 @@ void efectos_avanza(play_game *g);
 
 /* Modelo y fotograma con los que se ve una entidad; `base` es su modelo de siempre.
  * `retroceso` (o NULL) recibe lo que se echa atras al disparar, en celdas. */
+/* Modelo y fotograma de un objeto del mapa: los animales y los peces grandes, vivos. */
+play_model *pose_objeto(play_game *g, size_t indice, play_model *base, int *fotograma);
 play_model *pose_entidad(play_game *g, const ee_sk_entity *e, size_t indice, play_model *base,
 		int *fotograma, float *retroceso);
 /* Fila de animacion (EE_ANIM_*) de lo que hace ahora la entidad. */
@@ -50,6 +52,7 @@ void efectos_pinta_luces(play_game *g, ee_framebuffer *fb, const play_view *v);
 /* Cuantos hay ahora, para las pruebas. */
 typedef struct {
 	int proyectiles, particulas, caidos, escombros;
+	int a_murallas; /* proyectiles que van a dar a una */
 	unsigned long disparos; /* golpes de cualquier clase, desde el principio */
 	unsigned long lanzados; /* de ellos, los que llevan proyectil */
 } efectos_cuenta;
@@ -66,6 +69,9 @@ void efecto_imagen(int grafico, float t0, float vida, const float pos[3], const 
 /* Lanza el proyectil `objeto` de un punto a otro, con su estela y su explosion. */
 void efecto_bola(play_game *g, uint32_t objeto, float t0, float dura, const float de[3],
 		const float a[3], unsigned semilla);
+/* El efecto `id` de dbgfxeffects.dat en el suelo de (x, y). El tiempo atmosferico, los rayos y otros
+ * tipos no se dibujan. */
+void efecto_de_datos(play_game *g, int id, float x, float y);
 /* 1 si el arma de ese hueco (regla extra) tira entre `antes` y `t`: cuando, y su numero. */
 int arma_dispara(const ee_sk_match *m, size_t i, int hueco, float antes, float t, float *cuando,
 		unsigned *n);

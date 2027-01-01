@@ -529,6 +529,7 @@ static struct {
 	/* el fotograma */
 	unsigned vuelta;
 	int ancho, alto;
+	uint32_t fondo;
 	ee_camera cam;
 	float aspecto;
 	ee_mat4 vista, proy, todo;
@@ -1720,6 +1721,12 @@ void ee_gpu_empieza(int ancho, int alto, const ee_camera *cam, float aspecto)
 	gp.n_puntos = gp.n_manchas = gp.n_trans = 0;
 	memset(&gp.medida, 0, sizeof gp.medida);
 	gp.medida.instancias = gp.instancias;
+	gp.fondo = 0x141a1eu;
+}
+
+void ee_gpu_fondo(uint32_t color)
+{
+	gp.fondo = color;
 }
 
 void ee_gpu_suelo(const ee_suelo *s, float tiempo)
@@ -1773,7 +1780,8 @@ void ee_gpu_pinta(void)
 	if (gp.hay_sombra)
 		pinta_mapa_sombras();
 	gl.Viewport(0, 0, gp.ancho, gp.alto);
-	gl.ClearColor(20.0f / 255.0f, 26.0f / 255.0f, 30.0f / 255.0f, 1.0f);
+	gl.ClearColor((float)(gp.fondo >> 16 & 255u) / 255.0f, (float)(gp.fondo >> 8 & 255u) / 255.0f,
+		(float)(gp.fondo & 255u) / 255.0f, 1.0f);
 	gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	if (gp.mapa)
 		pinta_suelo();

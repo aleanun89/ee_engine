@@ -457,13 +457,13 @@ static void prueba_a_quien(datos *d)
 static void prueba_lanzar(datos *d)
 {
 	static const uint32_t coste[EE_CAL_TIPOS] = { 50, 100, 100, 100, 60, 75,
-		50, 100, 35, 25, 75, 100, 80, 75, 75, 75 };
+		50, 100, 60, 25, 75, 100, 80, 75, 75, 75 };
 	escena *s = monta(d, 1);
 	int hombre = pon(d, s, 21, 1, 40.0f, 40.0f), casa = pon(d, s, 37, 1, 50.0f, 40.0f), k;
 	ee_cal_orden o;
 
 	for (k = 0; k < EE_CAL_TIPOS; k++)
-		espera(d->rel.calamidad[k].coste == coste[k] && casi(ee_calamidades_coste(&s->c, k),
+		espera((d->rel.calamidad[k].coste == coste[k] || k == EE_CAL_SALTO) && casi(ee_calamidades_coste(&s->c, k),
 			(float)coste[k]), "poder que gasta cada calamidad");
 	espera(casi(ee_religion_get(&d->rel, EE_PROFETA_ID)->recarga, 1.0f), "el profeta gana 1 por segundo");
 	espera(lanza(s, EE_CAL_HURACAN, 50.0f, 50.0f, -1) == EE_LANZA_SUELO &&
@@ -1362,12 +1362,18 @@ static void robots_hades(const datos *d)
 	espera(casi(m.entities[soldado].hp, vida), "ni le hace nada");
 	(void)nuevo(&m, EE_SK_HOUSE_ID, 0, 50.0f, 53.0f);
 	m.estorbos_cambio = 1;
-	pasa(&m, 85.0f);
+	pasa(&m, 15.0f);
 	espera(ee_sk_aboard(&m.entities[soldado]), "sigue fuera");
 	pasa(&m, 6.0f);
 	espera(m.entities[soldado].alive && !ee_sk_aboard(&m.entities[soldado]) &&
 		fabsf(m.entities[soldado].x - 50.0f) + fabsf(m.entities[soldado].y - 53.0f) > 0.5f,
-		"vuelve al cabo de minuto y medio, fuera de la casa nueva");
+		"vuelve a los veinte segundos, fuera de la casa nueva");
+	m.entities[hades[0]].poder = 100.0f;
+	espera(ee_sk_calamity_state(&m, hades[0], EE_CAL_SALTO, soldado, 0.0f, 0.0f) == EE_LANZA_BLANCO,
+		"y tarda en poder saltar otra vez");
+	pasa(&m, 46.0f);
+	espera(ee_sk_calamity_state(&m, hades[0], EE_CAL_SALTO, soldado, 0.0f, 0.0f) != EE_LANZA_BLANCO,
+		"hasta que descansa");
 	transporte = nuevo(&m, EE_SK_APOLO_ID, 1, 55.0f, 50.0f);
 	m.entities[transporte].dentro = 1;
 	m.entities[hades[0]].poder = 100.0f;
@@ -1403,6 +1409,15 @@ static void robots_hades(const datos *d)
 	espera(ee_sk_ills(&m, vecino) || m.entities[vecino].hp < m.entities[vecino].max_hp || !m.entities[vecino].alive,
 		"y se contagia al robot de al lado");
 	espera(!(ee_sk_ills(&m, avion) & 1u << EE_CAL_VIRUS), "pero no a la gente");
+	/* de los datos, doce veces; el Poseidon, a medio ritmo */
+	espera(ee_economy_multiplier(&d->eco, ee_economy_get(&d->eco, EE_SK_TEMPESTAD_ID),
+		ee_economy_get(&d->eco, 151)) > 10.0f && casi(ee_sk_attack_factor(&d->eco,
+		ee_economy_get(&d->eco, EE_SK_TEMPESTAD_ID), ee_economy_get(&d->eco, 151)),
+		EE_SK_TEMPESTAD_VECES), "la Tempestad no pasa de tres veces");
+	otro = nuevo(&m, EE_SK_POSEIDON_ID, 0, 20.0f, 20.0f);
+	m.entities[otro].poder = 0.0f;
+	pasa(&m, 10.0f);
+	espera(fabsf(m.entities[otro].poder - 20.0f) < 0.5f, "el Poseidon tarda 50 s en recargarse");
 	for (k = 0; k < (int)m.n_entities; k++) {
 		anota_f(m.entities[k].hp);
 		anota_f(m.entities[k].x);
@@ -1427,8 +1442,9 @@ static void robots_tempestad(const datos *d)
 	m.entities[tempestad].poder = 100.0f;
 	(void)ee_sk_order_calamity(&m, 0, &tempestad, 1, EE_CAL_RESONADOR, -1, 50.0f, 55.0f);
 	pasa(&m, 0.1f);
-	espera(vida - m.entities[tanque].hp >= 700.0f || !m.entities[tanque].alive,
-		"el resonador devuelve su ataque a quien pega fuerte, hasta 700");
+	espera(m.entities[tanque].alive && vida - m.entities[tanque].hp >= 0.45f * vida &&
+		vida - m.entities[tanque].hp <= 0.55f * vida,
+		"el resonador devuelve su ataque a quien pega fuerte, hasta media vida");
 	espera(m.entities[civil].hp > m.entities[civil].max_hp - 60.0f, "y casi nada a quien no pega");
 	espera(m.entities[casa].hp > vida_casa - 200.0f, "ni a los edificios");
 	/* la tormenta */

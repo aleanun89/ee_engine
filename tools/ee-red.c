@@ -89,7 +89,10 @@ static int suelo(const void *datos, float x, float y)
 
 	if (ok && tipo == TIPO_ESPACIO)
 		return EE_SK_SUELO_ESPACIO;
-	return relieve(datos, x, y) < -ORILLA ? EE_SK_SUELO_AGUA : EE_SK_SUELO_TIERRA;
+	if (relieve(datos, x, y) < -ORILLA)
+		return EE_SK_SUELO_AGUA;
+	return ee_scn_type_at((const ee_scn_terrain *)datos, x, y, &ok) & EE_SCN_CORTA ? EE_SK_SUELO_RISCO :
+		EE_SK_SUELO_TIERRA;
 }
 
 static void *lee_todo(const char *ruta, size_t *n)
@@ -1437,6 +1440,33 @@ static void prueba_partida(const mundo *w, unsigned long pasos)
 	cierra_grupo(&g);
 }
 
+/* Un punto de agua lejos de todos: cerca de una base matan al profeta antes de que acabe. */
+static void agua_apartada(const mundo *w, const ee_sk_match *m, float *x, float *y)
+{
+	float mejor = -1.0f;
+	int k;
+
+	for (k = 0; k < 40; k++) {
+		float px, py, cerca = 1.0e9f;
+		size_t i;
+
+		if (!punto_de(w, EE_SK_SUELO_AGUA, &px, &py))
+			return;
+		for (i = 0; i < m->n_entities; i++) {
+			const ee_sk_entity *e = &m->entities[i];
+			float dx = e->x - px, dy = e->y - py;
+
+			if (e->alive && dx * dx + dy * dy < cerca)
+				cerca = dx * dx + dy * dy;
+		}
+		if (cerca > mejor) {
+			mejor = cerca;
+			*x = px;
+			*y = py;
+		}
+	}
+}
+
 /* Un profeta lanza un huracan y luego lo lleva a otro sitio: al azar no sale casi nunca. */
 static void prueba_huracan(const mundo *w)
 {
@@ -1454,6 +1484,7 @@ static void prueba_huracan(const mundo *w)
 	(void)entra(&g, &c, 0, 20);
 	empieza_grupo(&g);
 	juega_grupo(&g, 10, "antes del huracan");
+	agua_apartada(w, g.e[0].m, &x, &y);
 	for (k = 0; k < g.n; k++) { /* lo mismo en los dos y en el mismo paso */
 		quien = ee_sk_spawn(g.e[k].m, EE_PROFETA_ID, 1, x, y);
 		if (quien >= 0)

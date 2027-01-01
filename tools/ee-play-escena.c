@@ -2,11 +2,13 @@
 /* Escena 3D de ee-play: terreno, sombras, objetos del mapa y entidades. Lo
  * que va encima (marcas, huellas, interfaz) lo pinta ee-play.c. */
 #include "ee-play-escena.h"
+#include "ee-play-campana.h"
 #include "ee-play-navega.h"
 #include "ee-play-banco.h"
 #include "ee-play-efectos.h"
 #include "ee-play-gpu.h"
 #include "ee-play-niebla.h"
+#include "ee-play-nuclear.h"
 #include "ee-play-religion.h"
 #include "ee-play-translucidos.h"
 
@@ -72,18 +74,23 @@ void pinta_objetos_modelos(play_game *g, ee_framebuffer *fb, const play_view *v)
 
 	if (g->objeto_dibujado)
 		memset(g->objeto_dibujado, 0, g->n_objects);
-	for (i = 0; i < g->n_objects; i++) {
+	zonas_marca(g, v, NULL, zonas_radio(g));
+	for (i = zonas_sigue(g, 0); i < g->n_objects; i = zonas_sigue(g, i + 1)) {
 		const play_object *o = &g->objects[i];
 		play_model *pm;
 		float radio_px, z, escala;
+		int resto, fotograma;
 
 		if (o->resource >= 0 && recurso_agotado(g, o->resource))
 			continue;
 		pm = modelo_de(g, o->object_id);
 		if (!pm)
 			continue;
+		resto = campana_resto(g, i, &pm, &fotograma); /* un animal muerto */
+		if (!resto)
+			pm = pose_objeto(g, i, pm, &fotograma);
 		z = altura_xy(&g->terrain, o->x, o->y);
-		escala = escala_modelo(g, o->object_id, 1);
+		escala = escala_modelo(g, o->object_id, !resto);
 		if (!encuadra(v, o->x, o->y, z + 0.5f * pm->radius * escala,
 				pm->radius * escala, &radio_px))
 			continue;
@@ -93,7 +100,7 @@ void pinta_objetos_modelos(play_game *g, ee_framebuffer *fb, const play_view *v)
 			break; /* el resto se queda como marcador */
 		g->n_model_draws++;
 		g->n_model_tris += (unsigned long)dibuja_modelo(g, fb, v, pm, o->x, o->y,
-			radio_px, -1, 0, EE_SK_FRENTE, EE_SK_FRENTE, escala);
+			radio_px, -1, fotograma, EE_SK_FRENTE, EE_SK_FRENTE, escala);
 		if (g->objeto_dibujado)
 			g->objeto_dibujado[i] = 1;
 	}
@@ -143,7 +150,7 @@ static void pinta_sombra_aerea(play_game *g, ee_framebuffer *fb, const play_view
 
 int escena_se_dibuja(const ee_sk_match *m, const ee_sk_entity *e)
 {
-	return !ee_sk_hidden(m, e);
+	return !ee_sk_hidden(m, e) && !(m->guion && ee_sk_marcador_oculto(e->type_id));
 }
 
 static void pinta_entidades_modelos(play_game *g, ee_framebuffer *fb, const play_view *v)
@@ -196,16 +203,24 @@ static void pinta_sombras(play_game *g, ee_framebuffer *fb, const play_view *v)
 		&v->cam, aspecto, sol, limite, g->terrain_max_z, LADO_SOMBRAS)) == 0;
 	size_t i;
 
-	for (i = 0; hay && i < g->n_objects; i++) {
+	if (hay)
+		zonas_marca(g, v, &g_sombras, zonas_radio(g));
+	for (i = hay ? zonas_sigue(g, 0) : g->n_objects; i < g->n_objects;
+		i = zonas_sigue(g, i + 1)) {
 		const play_object *o = &g->objects[i];
 		play_model *pm;
 
 		if (o->resource >= 0 && recurso_agotado(g, o->resource))
 			continue;
 		pm = modelo_de(g, o->object_id);
-		if (pm)
-			sombra_modelo(g, &g_sombras, pm, o->x, o->y, EE_SK_FRENTE, EE_SK_FRENTE,
+		if (pm) {
+			int fotograma;
+
+			if (!campana_resto(g, i, &pm, &fotograma))
+				pm = pose_objeto(g, i, pm, &fotograma);
+			sombra_modelo(g, &g_sombras, pm, fotograma, o->x, o->y, EE_SK_FRENTE, EE_SK_FRENTE,
 				escala_modelo(g, o->object_id, 1));
+		}
 	}
 	for (i = 0; i < g->skirmish.n_entities; i++) {
 		const ee_sk_entity *e = &g->skirmish.entities[i];
@@ -230,14 +245,18 @@ static void pinta_escena_gpu(play_game *g, ee_framebuffer *fb, const play_view *
 
 	gpu_ventana(&ancho, &alto);
 	ee_gpu_empieza(ancho, alto, &v->cam, (float)fb->width / (float)fb->height);
+	if (campana_cielo(g))
+		ee_gpu_fondo(campana_cielo(g));
 	gpu_escena(1);
 	niebla_a_la_gpu(g);
 	pinta_terreno(g, fb, &v->cam);
 	religion_pinta_suelo(g, fb);
 	navega_pinta(g, fb, v);
+	nuclear_pinta_suelo(g, fb, v);
 	pinta_sombras(g, fb, v);
 	banco_marca("sombras");
-	translucidos_mira(g, v);
+	if (!campana_cine(g))
+		translucidos_mira(g, v);
 	modelos_en_capa(NULL);
 	pinta_objetos_modelos(g, fb, v);
 	pinta_entidades_modelos(g, fb, v);
@@ -254,21 +273,28 @@ static void pinta_escena_gpu(play_game *g, ee_framebuffer *fb, const play_view *
 /* Dibuja la escena en `fb`, que se borra antes. */
 void pinta_escena(play_game *g, ee_framebuffer *fb, const play_view *v)
 {
+	uint32_t cielo = campana_cielo(g);
 	int suave;
 
 	efectos_avanza(g);
+	modelos_reloj(tiempo_vista(g));
 	if (gpu_en(fb)) {
 		pinta_escena_gpu(g, fb, v);
 		return;
 	}
-	ee_fb_clear(fb, 20, 26, 30);
+	if (cielo)
+		ee_fb_clear(fb, (unsigned char)(cielo >> 16), (unsigned char)(cielo >> 8), (unsigned char)cielo);
+	else
+		ee_fb_clear(fb, 20, 26, 30);
 	pinta_terreno(g, fb, &v->cam);
 	religion_pinta_suelo(g, fb);
 	navega_pinta(g, fb, v);
+	nuclear_pinta_suelo(g, fb, v);
 	banco_marca("suelo");
 	pinta_sombras(g, fb, v);
 	banco_marca("sombras");
-	translucidos_mira(g, v);
+	if (!campana_cine(g))
+		translucidos_mira(g, v);
 	suave = g_con_suavizado && ee_suavizado_empieza(&g_suavizado, fb) == 0;
 	if (!suave)
 		g_cola_modelos = ee_render_cola_abre(g_cola_modelos, fb);

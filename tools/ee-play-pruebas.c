@@ -3,13 +3,16 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ee-play-efectos.h"
 #include "ee-play-hud.h"
+#include "ee-play-ejercito.h"
 #include "ee-play-gpu.h"
 #include "ee-play-menu.h"
 #include "ee-play-niebla.h"
 #include "ee-play-poderes.h"
+#include "ee-play-punteros.h"
 #include "ee-play-red.h"
 #include "ee-play-religion.h"
 #include "ee-play-translucidos.h"
+#include "ee-play-trucos.h"
 #include "ee/cem.h"
 #include "ee/economy.h"
 #include "ee/ee.h"
@@ -389,6 +392,65 @@ static int empiezan_en_su_tierra(play_game *g)
 	return 1;
 }
 
+/* Un risco de x = 40 a 44 con un paso en y = 70 a 76. Con `datos`, el paso se cierra. */
+static int suelo_con_risco(const void *datos, float x, float y)
+{
+	const int *sin_paso = datos;
+
+	return x > 40.0f && x < 44.0f && (*sin_paso || y < 70.0f || y > 76.0f) ?
+		EE_SK_SUELO_RISCO : EE_SK_SUELO_TIERRA;
+}
+
+/* Por un risco no se sube: se rodea por el paso, y sin el no se llega. Lo que vuela lo
+ * cruza, y encima no se construye. */
+static int comprueba_riscos(play_game *g)
+{
+	ee_sk_match partida, *m = &partida;
+	int sin_paso = 0, a, b, avion, rc = -1;
+	unsigned long paso;
+	ee_sk_footprint h;
+
+	if (!g->skirmish.economy)
+		return 0;
+	ee_sk_init(m, &g->economy, 100.0f, 100.0f, 1000.0f);
+	m->ia_parada = 1;
+	ee_sk_set_ground(m, suelo_con_risco, &sin_paso);
+	if (ee_sk_spawn(m, EE_SK_CAPITAL_ID, 0, 10.0f, 10.0f) < 0 ||
+		ee_sk_spawn(m, EE_SK_CAPITAL_ID, 1, 70.0f, 10.0f) < 0)
+		goto fin;
+	a = ee_sk_spawn(m, 24, 0, 30.0f, 40.0f);
+	avion = ee_sk_spawn(m, 305, 0, 30.0f, 40.0f);
+	if (a < 0 || avion < 0)
+		goto fin;
+	ee_sk_order_move(m, 0, &a, 1, 56.0f, 40.0f);
+	ee_sk_order_move(m, 0, &avion, 1, 56.0f, 40.0f);
+	for (paso = 0; paso < 1500; paso++) {
+		ee_sk_update(m, 0.1f);
+		if (m->entities[a].x > 40.5f && m->entities[a].x < 43.5f &&
+			(m->entities[a].y < 69.5f || m->entities[a].y > 76.5f))
+			goto fin;
+	}
+	if (fabsf(m->entities[a].x - 56.0f) + fabsf(m->entities[a].y - 40.0f) > 0.1f ||
+		fabsf(m->entities[avion].x - 56.0f) > 1.0f)
+		goto fin;
+	ee_sk_footprint_at(m, EE_SK_HOUSE_ID, 42.0f, 40.0f, 0.0f, 0.0f, &h);
+	if (ee_sk_site_state(m, &h, NULL) != EE_SK_OBRA_SOBRE_RISCO)
+		goto fin;
+	sin_paso = 1;
+	ee_sk_set_ground(m, suelo_con_risco, &sin_paso);
+	b = ee_sk_spawn(m, 24, 1, 20.0f, 60.0f);
+	ee_sk_order_move(m, 0, &a, 1, 30.0f, 40.0f);
+	for (paso = 0; paso < 600; paso++)
+		ee_sk_update(m, 0.1f);
+	if (b < 0 || m->entities[a].x < 43.5f || m->entities[a].state != EE_SK_IDLE ||
+		ee_sk_reaches(m, &m->entities[a], b) || !ee_sk_reaches(m, &m->entities[avion], b))
+		goto fin;
+	rc = 0;
+fin:
+	ee_sk_free(m);
+	return rc;
+}
+
 static int comprueba_terrenos(play_game *g)
 {
 	static const int alrededor[8][2] = {
@@ -402,7 +464,7 @@ static int comprueba_terrenos(play_game *g)
 
 	if (!g->skirmish.economy || !un_barco(&g->economy))
 		return 0;
-	if (!empiezan_en_su_tierra(g))
+	if (!empiezan_en_su_tierra(g) || comprueba_riscos(g) != 0)
 		return -1;
 	ee_sk_init(m, &g->economy, 100.0f, 100.0f, 1000.0f);
 	m->ia_parada = 1;
@@ -792,12 +854,11 @@ static int comprueba_actitudes(play_game *g)
 			goto fin;
 		rc = 0;
 fin:
+		if (rc)
+			ee_warn("actitud %d: se aleja %.2f", actitud, (double)lejos);
 		ee_sk_free(m);
-		if (rc) {
-			ee_warn("actitud %d: se aleja %.2f y acaba a %.2f", actitud, (double)lejos,
-				(double)hypotf(m->entities[s].x - 20.0f, m->entities[s].y - 20.0f));
+		if (rc)
 			return -1;
-		}
 	}
 	return 0;
 }
@@ -1194,6 +1255,64 @@ static void disparo_de_prueba(ee_sk_match *m, uint32_t tipo, int quien, int veci
 	m->entities[tirador].alive = 0;
 }
 
+/* El dano en zona: entero dentro del radio, la mitad a medio anillo, nada fuera, y a los
+ * edificios desde sus paredes. */
+static int comprueba_zona(ee_sk_match *m, float x, float y)
+{
+	const float s = x < 0.5f * m->width ? 1.0f : -1.0f, t = y < 0.5f * m->height ? 1.0f : -1.0f;
+	ee_sk_zona zona, otra;
+	float d[4], directo, da[4], lado;
+	ee_sk_footprint h;
+	int blanco, casa, i, k;
+
+	if (!ee_sk_area(m, 0, 101, &zona) || !ee_sk_area(m, 0, EE_SK_B29_ID, &otra) ||
+		ee_sk_area(m, 0, 24, &(ee_sk_zona){ 0 }) || zona.borde != zona.entero * EE_SK_ZONA_BORDE ||
+		otra.borde != otra.entero || !(otra.entero > zona.entero)) {
+		fprintf(stderr, "  dano en zona: los radios no son los suyos\n");
+		return -1;
+	}
+	for (i = 0; (size_t)i < m->n_entities; i++)
+		if (m->entities[i].alive && fabsf(m->entities[i].x - x) < 9.0f && fabsf(m->entities[i].y - y) < 9.0f)
+			m->entities[i].alive = 0;
+	x += 4.0f * s;
+	y += 4.0f * t;
+	d[0] = 0.9f * zona.entero * EE_SK_CELDA_JUEGO;
+	d[1] = 0.5f * (zona.entero + zona.borde) * EE_SK_CELDA_JUEGO;
+	d[2] = 1.05f * zona.borde * EE_SK_CELDA_JUEGO;
+	for (k = 0; k < 3; k++) {
+		int vecino;
+
+		blanco = ee_sk_spawn(m, 10, 0, x, y);
+		vecino = ee_sk_spawn(m, 10, 0, x, y + d[k] * t);
+		if (blanco < 0 || vecino < 0)
+			return -1;
+		m->entities[blanco].marcas = m->entities[vecino].marcas = EE_SK_MARCA_QUIETA;
+		disparo_de_prueba(m, 101, blanco, vecino, &directo, &da[k]);
+		da[k] /= directo > 0.0f ? directo : 1.0f;
+		m->entities[blanco].alive = m->entities[vecino].alive = 0;
+	}
+	/* una casa con el centro fuera del radio y la pared dentro */
+	blanco = ee_sk_spawn(m, 10, 0, x, y);
+	casa = ee_sk_spawn(m, EE_SK_BARRACKS_ID, 0, x, y);
+	if (blanco < 0 || casa < 0)
+		return -1;
+	m->entities[casa].under_construction = 0;
+	ee_sk_footprint_of(m, &m->entities[casa], &h);
+	lado = h.medio_a + 0.5f * zona.entero * EE_SK_CELDA_JUEGO;
+	m->entities[casa].x = x + lado * h.eje_x * (h.eje_x * s > 0.0f ? 1.0f : -1.0f);
+	m->entities[casa].y = y + lado * h.eje_y * (h.eje_x * s > 0.0f ? 1.0f : -1.0f);
+	disparo_de_prueba(m, 101, blanco, casa, &directo, &da[3]);
+	if (!(fabsf(da[0] - 1.0f) < 0.02f && da[1] > 0.4f && da[1] < 0.6f && da[2] == 0.0f && da[3] > 0.0f &&
+		lado > zona.entero * EE_SK_CELDA_JUEGO)) {
+		fprintf(stderr, "  dano en zona: dentro %g, en el anillo %g, fuera %g, edificio %g (a %g de %g)\n",
+			(double)da[0], (double)da[1], (double)da[2], (double)da[3], (double)lado,
+			(double)(zona.entero * EE_SK_CELDA_JUEGO));
+		return -1;
+	}
+	m->entities[blanco].alive = m->entities[casa].alive = 0;
+	return 0;
+}
+
 /* armaduras y area de efecto: la lanza (golpe punzante) le hace al arquero, que
  * lleva 3 de armadura punzante, tres puntos menos por golpe; la artilleria alcanza
  * tambien al de al lado y la lanza no */
@@ -1226,7 +1345,98 @@ static int comprueba_armaduras(play_game *g)
 	if (fabsf(directo - esperado) > 0.05f * esperado || rebote != 0.0f)
 		return -1;
 	disparo_de_prueba(m, 101, blanco, vecino, &directo, &rebote);
-	return directo > 0.0f && rebote > 0.0f ? 0 : -1;
+	return directo > 0.0f && rebote > 0.0f ? comprueba_zona(m, x, y) : -1;
+}
+
+/* Sin capitolios se sigue con un centro de ciudad, un puerto o un astillero terminados, y sin
+ * ninguno se pierde. Tambien vale para el rival, que sigue teniendo desde donde pensar. */
+static int comprueba_sin_capitolio(ee_sk_match *m)
+{
+	static const uint32_t otros[] = { EE_SK_TOWN_CENTER_ID, EE_SK_DOCK_ID, EE_SK_SHIPYARD_ID };
+	size_t i, k;
+	int uno[3], team;
+
+	for (team = 1; team >= 0; team--) { /* el que pierde de verdad es el 0 */
+		for (k = 0; k < 3; k++) {
+			/* el centro de ciudad no tiene regla propia: sale de poblar */
+			uno[k] = ee_sk_spawn(m, EE_SK_HOUSE_ID, team, 4.0f + 6.0f * (float)k,
+				4.0f + 6.0f * (float)team);
+			if (uno[k] < 0)
+				return -1;
+			m->entities[uno[k]].type_id = otros[k];
+			m->entities[uno[k]].under_construction = 0;
+		}
+		for (i = 0; i < m->n_entities; i++)
+			if (m->entities[i].team == team && (m->entities[i].type_id == EE_SK_CAPITAL_ID ||
+				((m->entities[i].type_id == EE_SK_TOWN_CENTER_ID || m->entities[i].type_id == EE_SK_DOCK_ID ||
+				m->entities[i].type_id == EE_SK_SHIPYARD_ID) && (int)i != uno[0] && (int)i != uno[1] &&
+				(int)i != uno[2])))
+				m->entities[i].alive = 0;
+		for (k = 0; k < 3; k++) {
+			ee_sk_update(m, 0.1f);
+			if (m->result || m->capital[team] != uno[k]) {
+				fprintf(stderr, "  sin capitolio: el jugador %d no sigue con el objeto %u\n", team,
+					(unsigned)otros[k]);
+				return -1;
+			}
+			if (team == 0 || k < 2)
+				m->entities[uno[k]].alive = 0;
+		}
+	}
+	/* una obra no salva */
+	m->entities[uno[0]].alive = m->entities[uno[0]].under_construction = 1;
+	m->entities[uno[0]].build_left = m->entities[uno[0]].build_total = 100.0f;
+	ee_sk_update(m, 0.1f);
+	if (m->result != -1) {
+		fprintf(stderr, "  sin capitolio: sin nada que lo sustituya no se pierde\n");
+		return -1;
+	}
+	return 0;
+}
+
+/* Quien levanta un asentamiento se pone con lo mas cercano, si hay algo cerca. */
+static int comprueba_tras_asentamiento(play_game *g)
+{
+	ee_sk_match *m = &g->skirmish;
+	int c[2], sitio, fuente = -1, vuelta, i, paso;
+	float x, y;
+	size_t k;
+
+	if (!m->economy)
+		return 0;
+	m->relieve = NULL;
+	for (k = 0; k < m->n_sources; k++)
+		m->sources[k].remaining = 0.0f;
+	for (i = 0; i < 7; i++)
+		m->stock[0][i] = 5000.0f;
+	x = m->entities[m->capital[0]].x;
+	y = m->entities[m->capital[0]].y < 0.5f * m->height ? m->height - 8.0f : 8.0f;
+	for (vuelta = 0; vuelta < 2; vuelta++) { /* primero sin nada cerca */
+		if (vuelta && ((fuente = ee_sk_add_source(m, 50, EE_RESOURCE_GOLD, x + 5.0f, y, 300.0f)) < 0 ||
+			ee_sk_add_source(m, 50, EE_RESOURCE_GOLD, x + 8.0f, y, 300.0f) < 0))
+			return -1;
+		for (i = 0; i < 2; i++)
+			c[i] = ee_sk_spawn(m, EE_SK_CITIZEN_ID, 0, x - 3.0f, y + 0.5f * (float)i);
+		sitio = ee_sk_spawn(m, EE_SK_SETTLEMENT_ID, 0, x, y);
+		if (c[0] < 0 || c[1] < 0 || sitio < 0)
+			return -1;
+		m->entities[sitio].under_construction = 1;
+		m->entities[sitio].build_left = m->entities[sitio].build_total = 4.0f;
+		if (ee_sk_order_work(m, 0, c, 2, sitio) != 2)
+			return -1;
+		for (paso = 0; paso < 300 && m->entities[sitio].under_construction; paso++)
+			ee_sk_update(m, 0.1f);
+		ee_sk_update(m, 0.1f);
+		for (i = 0; i < 2; i++)
+			if (vuelta ? m->entities[c[i]].state != EE_SK_GATHER || m->entities[c[i]].source != fuente :
+				m->entities[c[i]].state != EE_SK_IDLE) {
+				fprintf(stderr, "  tras el asentamiento, vuelta %d: estado %d, fuente %d\n", vuelta,
+					m->entities[c[i]].state, m->entities[c[i]].source);
+				return -1;
+			}
+		m->entities[c[0]].alive = m->entities[c[1]].alive = m->entities[sitio].alive = 0;
+	}
+	return 0;
 }
 
 /* poblar: cinco ciudadanos convierten un asentamiento en centro de ciudad y diez mas,
@@ -1274,7 +1484,7 @@ static int comprueba_poblar(play_game *g)
 	m->entities[m->capital[0]].alive = 0;
 	m->capital[0] = sitio;
 	ee_sk_update(m, 0.1f);
-	return m->result == 0 ? 0 : -1;
+	return m->result == 0 ? comprueba_sin_capitolio(m) : -1;
 }
 
 /* rival: sale otra oleada aunque la anterior siga peleando. Y el hueco de una entidad
@@ -1763,6 +1973,128 @@ static float pierde(ee_sk_match *m, int quien)
 	return antes - m->entities[quien].hp;
 }
 
+/* Entre cuatro, dos contra dos, tira el 1 contra el 0: le paran las murallas del 0 y las
+ * del 2, su aliado, y no las suyas ni las del 3, que va con el. */
+static int comprueba_tiros_aliados(play_game *g)
+{
+	static const int bando[4] = { 1, 2, 1, 2 };
+	int dueno, i, rc = 0;
+
+	for (dueno = 0; dueno < 4 && !rc; dueno++) {
+		ee_sk_match campo, *m = &campo;
+		int casa, arquero, para;
+
+		ee_sk_init(m, &g->economy, 100.0f, 100.0f, g->skirmish.rate_scale);
+		if (ee_sk_set_players(m, 4, bando, 0) != 0)
+			rc = -1;
+		m->ia_parada = 1;
+		for (i = 0; i < 21 && !rc; i++)
+			if (pon_en_marco(m, EE_SK_WALL_ID, dueno, 90.5f + (float)i, 100.5f) < 0)
+				rc = -1;
+		casa = pon_en_marco(m, EE_SK_HOUSE_ID, 0, 100.5f, 102.5f);
+		arquero = pon_en_marco(m, 29, 1, 100.5f, 99.5f); /* un mosquetero: tira recto */
+		if (rc || casa < 0 || arquero < 0) {
+			ee_sk_free(m);
+			return -1;
+		}
+		ee_sk_walls_refresh(m);
+		para = !(pierde(m, casa) > 0.0f);
+		if (para != (dueno % 2 == 0) || (ee_sk_wall_between(m, arquero, casa) >= 0) != para)
+			rc = -1;
+		ee_sk_free(m);
+	}
+	return rc;
+}
+
+/* Un arquero, que llega a 5, tira por encima de la muralla enemiga hasta 4 y no la toca; en
+ * reposo no se mueve por quien queda entre 4 y 5, y con la orden se acerca. La suya no resta. */
+static int comprueba_arqueros(play_game *g)
+{
+	static const struct { int dueno; float d; int orden, llega; } caso[] = {
+		{ 0, 3.8f, 0, 1 }, { 0, 4.5f, 0, 0 }, { 0, 4.5f, 1, 1 }, { 1, 4.5f, 0, 1 }, { -1, 4.5f, 0, 1 }
+	};
+	size_t k;
+
+	for (k = 0; k < sizeof caso / sizeof caso[0]; k++) {
+		ee_sk_match campo, *m = &campo;
+		int muro[21], blanco, arquero, i, bien = 1;
+		float x, y;
+
+		ee_sk_init(m, &g->economy, 100.0f, 100.0f, g->skirmish.rate_scale);
+		m->ia_parada = 1;
+		for (i = 0; i < 21 && caso[k].dueno >= 0; i++)
+			bien &= (muro[i] = pon_en_marco(m, EE_SK_WALL_ID, caso[k].dueno, 90.5f + (float)i,
+				100.5f)) >= 0;
+		blanco = pon_en_marco(m, EE_SK_CITIZEN_ID, 0, 100.5f, 102.5f);
+		arquero = pon_en_marco(m, 15, 1, 100.5f, 102.5f - caso[k].d);
+		if (!bien || blanco < 0 || arquero < 0) {
+			ee_sk_free(m);
+			return -1;
+		}
+		ee_sk_walls_refresh(m);
+		x = m->entities[arquero].x;
+		y = m->entities[arquero].y;
+		if (caso[k].orden)
+			ee_sk_order_attack(m, 1, &arquero, 1, blanco);
+		bien = (pierde(m, blanco) > 0.0f) == caso[k].llega &&
+			(m->entities[arquero].x != x || m->entities[arquero].y != y) == caso[k].orden;
+		for (i = 0; i < 21 && caso[k].dueno >= 0; i++)
+			bien &= !(m->entities[muro[i]].hp < 1.0e6f);
+		ee_sk_free(m);
+		if (!bien) {
+			fprintf(stderr, "  tiros: caso %d de los arqueros\n", (int)k);
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* Un trabuco contra la casa de un recinto cerrado: desde donde le llega el tiro se lo para la
+ * muralla y no hay por donde rodearla, asi que abre brecha y acaba con la casa. */
+static int comprueba_asedio_cerrado(play_game *g)
+{
+	static const float lejos[] = { 3.0f, 14.0f }; /* ya a tiro, y desde fuera de su alcance */
+	size_t k;
+
+	for (k = 0; k < sizeof lejos / sizeof lejos[0]; k++) {
+		ee_sk_match campo, *m = &campo;
+		int muro[40], n = 0, a, b, casa, trabuco, caidos = 0, bien = 1;
+
+		ee_sk_init(m, &g->economy, 100.0f, 100.0f, g->skirmish.rate_scale);
+		m->ia_parada = 1;
+		for (a = 0; a < 11; a++)
+			for (b = 0; b < 11; b++)
+				if (a == 0 || a == 10 || b == 0 || b == 10) {
+					bien &= (muro[n] = pon_en_marco(m, EE_SK_WALL_ID, 0, 90.5f + (float)a,
+						90.5f + (float)b)) >= 0;
+					if (muro[n] >= 0)
+						m->entities[muro[n]].hp = 50.0f;
+					n++;
+				}
+		casa = pon_en_marco(m, EE_SK_HOUSE_ID, 0, 95.5f, 95.5f);
+		trabuco = pon_en_marco(m, 105, 1, 95.5f, 90.5f - lejos[k]);
+		if (!bien || casa < 0 || trabuco < 0) {
+			ee_sk_free(m);
+			return -1;
+		}
+		m->entities[casa].hp = 50.0f;
+		ee_sk_walls_refresh(m);
+		ee_sk_order_attack(m, 1, &trabuco, 1, casa);
+		for (a = 0; a < 1500 && m->entities[casa].alive; a++)
+			ee_sk_update(m, 0.1f);
+		for (a = 0; a < n; a++)
+			caidos += !m->entities[muro[a]].alive;
+		bien = !m->entities[casa].alive && caidos >= 1 && caidos <= 8;
+		if (!bien)
+			fprintf(stderr, "  tiros: el trabuco %d contra el recinto: casa %s, %d tramos caidos\n",
+				(int)k, m->entities[casa].alive ? "en pie" : "caida", caidos);
+		ee_sk_free(m);
+		if (!bien)
+			return -1;
+	}
+	return 0;
+}
+
 /* tiros y puertas: una muralla enemiga se lleva el tiro recto, por encima de ella pasa el
  * de la catapulta y la propia no estorba; con orden de atacar se rodea; una puerta
  * bloqueada no se abre a nadie y para los tiros, y M la bloquea y la desbloquea */
@@ -1775,13 +2107,16 @@ static int comprueba_tiros(play_game *g)
 
 	if (!g->has_economy || !ee_economy_get(&g->economy, EE_SK_WALL_ID))
 		return 0;
+	if (comprueba_tiros_aliados(g) != 0 || comprueba_arqueros(g) != 0 ||
+		comprueba_asedio_cerrado(g) != 0)
+		return -1;
 	ee_sk_init(m, &g->economy, 100.0f, 100.0f, g->skirmish.rate_scale);
 	m->ia_parada = 1;
 	for (i = 0; i < 21; i++)
 		if ((muro[i] = pon_en_marco(m, EE_SK_WALL_ID, 0, a0 + (float)i, b0)) < 0)
 			goto fin;
 	casa = pon_en_marco(m, EE_SK_HOUSE_ID, 0, a0 + 10.0f, b0 + 2.0f);
-	arquero = pon_en_marco(m, 15, 1, a0 + 10.0f, b0 - 1.0f);
+	arquero = pon_en_marco(m, 29, 1, a0 + 10.0f, b0 - 1.0f); /* un mosquetero: tira recto */
 	if (casa < 0 || arquero < 0)
 		goto fin;
 	ee_sk_walls_refresh(m);
@@ -1962,6 +2297,7 @@ static int comprueba_aereas(play_game *g)
 	const ee_economy_object *gotha = ee_economy_get(&g->economy, 379);
 	float cx = 60.0f, cy = 60.0f, x, y, minimo = 1.0e9f;
 	int aeropuerto, avion, heli, blanco, lancero, antiaereo, paso, i, rc = -1;
+	ee_sk_stats vuelo;
 
 	if (!caza || !gotha || !g->economy.multipliers)
 		return 0;
@@ -1969,6 +2305,7 @@ static int comprueba_aereas(play_game *g)
 		return -1;
 	ee_sk_init(m, &g->economy, 120.0f, 120.0f, g->skirmish.rate_scale);
 	m->ia_parada = 1;
+	ee_sk_stats_of(m, caza->id, 0, &vuelo);
 	aeropuerto = ee_sk_spawn(m, EE_SK_AIRPORT_ID, 0, cx, cy);
 	avion = ee_sk_spawn(m, 72, 0, cx + 2.0f, cy);
 	heli = ee_sk_spawn(m, 305, 0, cx - 3.0f, cy);
@@ -2030,7 +2367,7 @@ static int comprueba_aereas(play_game *g)
 	if (m->entities[avion].altura > 0.0f || m->entities[avion].state != EE_SK_IDLE ||
 		hypotf(m->entities[avion].x - cx, m->entities[avion].y - cy) > 3.5f ||
 		m->entities[avion].hp != m->entities[avion].max_hp ||
-		m->entities[avion].combustible != caza->flight_time)
+		m->entities[avion].combustible != vuelo.tiempo_vuelo)
 		goto fin;
 	/* un bombardero tira un edificio y vuelve; el dano lleva el multiplicador */
 	i = ee_sk_spawn(m, 379, 0, cx + 2.0f, cy + 2.0f);
@@ -2570,6 +2907,37 @@ static float cura_recibida(ee_sk_match *m, uint32_t tipo, float x, float y, floa
 	return antes;
 }
 
+/* El hospital del 1 cura a los suyos y a los del 0, su aliado, y no a los del 2. */
+static int comprueba_cura_aliados(play_game *g)
+{
+	static const int bando[3] = { 1, 1, 2 };
+	ee_sk_match campo, *m = &campo;
+	int quien, hospital, i, k, rc = 0;
+
+	ee_sk_init(m, &g->economy, 60.0f, 60.0f, g->skirmish.rate_scale);
+	(void)ee_sk_set_players(m, 3, bando, 0);
+	m->ia_parada = 1;
+	hospital = ee_sk_spawn(m, EE_SK_HOSPITAL_ID, 1, 30.0f, 30.0f);
+	/* de uno en uno: juntos se pelearian */
+	for (k = 0; k < 3 && !rc; k++) {
+		quien = hospital < 0 ? -1 : ee_sk_spawn_object(m, EE_SK_CITIZEN_ID, k, 30.0f,
+			30.0f + 0.9f * ee_sk_heal_radius(m, 1, EE_SK_HOSPITAL_ID, 1), 0);
+		if (quien < 0) {
+			rc = -1;
+			break;
+		}
+		m->entities[quien].max_hp = 1000.0f;
+		m->entities[quien].hp = 500.0f;
+		for (i = 0; i < 50; i++)
+			ee_sk_update(m, 0.1f);
+		if ((m->entities[quien].hp > 505.0f) != (k < 2))
+			rc = -1;
+		m->entities[quien].alive = 0;
+	}
+	ee_sk_free(m);
+	return rc;
+}
+
 /* El hospital cura a los suyos en su zona, el medico al que tiene al lado y las mejoras
  * suben la cura, la vida y el ataque de los suyos y de nadie mas. */
 static int comprueba_curacion(play_game *g)
@@ -2583,6 +2951,10 @@ static int comprueba_curacion(play_game *g)
 
 	if (!m->techtree || !m->economy || !ee_sk_heals(m, 0, EE_SK_HOSPITAL_ID, &c))
 		return 0;
+	if (comprueba_cura_aliados(g) != 0) {
+		fprintf(stderr, "  curacion: la de los aliados\n");
+		return -1;
+	}
 	empieza_en(g, 7);
 	hospital = ee_sk_spawn(m, EE_SK_HOSPITAL_ID, 0, x, y);
 	borde = 0.5f * (float)ee_economy_get(m->economy, EE_SK_HOSPITAL_ID)->footprint *
@@ -2734,6 +3106,7 @@ int comprueba_escaramuza(play_game *g)
 		{ "aeronaves", 1, comprueba_aereas },
 		{ "armaduras y explosiones", 1, comprueba_armaduras },
 		{ "poblar edificios", 1, comprueba_poblar },
+		{ "recoger tras el asentamiento", 1, comprueba_tras_asentamiento },
 		{ "terrenos", 1, comprueba_terrenos },
 		{ "formacion", 1, comprueba_formacion },
 		{ "cancelar y reparar", 1, comprueba_cancelar },
@@ -3329,8 +3702,23 @@ static int comprueba_bordes(play_game *g)
 	bordes_camara(g, 0.1f, w, h);
 	if (!(!(g->center_x < mx) && !(g->center_x > mx)))
 		goto fin;
+	/* recien salido de la ventana sigue, y lejos de ella no */
+	bordes_pide(BORDES_NORMAL);
+	raton_mueve(g, w / 2, h / 2, w, h);
+	g->raton_dentro = 0;
+	g->center_x = mx;
+	g->center_y = my;
+	bordes_fuera(g, 0.1f, w + 9, -9, w, h);
+	if (!(g->center_x > mx && g->center_y > my) || g->raton_dentro || g->raton_x != w / 2)
+		goto fin;
+	g->center_x = mx;
+	bordes_fuera(g, 0.1f, w + 300, h / 2, w, h);
+	bordes_fuera(g, 0.1f, w / 2, h / 2, w, h);
+	if (g->center_x < mx || g->center_x > mx)
+		goto fin;
 	/* y se para en el limite del mapa */
 	bordes_pide(BORDES_RAPIDO);
+	raton_mueve(g, 0, 0, w, h);
 	for (i = 0; i < 2000; i++)
 		bordes_camara(g, 0.1f, w, h);
 	if (!(!(g->center_x > 0.0f) && !(g->center_x < 0.0f) &&
@@ -3576,6 +3964,91 @@ static int unidad_en_pixel(play_game *g, uint32_t tipo, int px, int py)
 	return ee_sk_spawn(&g->skirmish, tipo, 0, x, y);
 }
 
+/* El puntero anuncia lo que haria el clic derecho. */
+static int comprueba_punteros(play_game *g)
+{
+	ee_sk_match *m = &g->skirmish;
+	int w = g->width, h = g->height, mx = w / 2, my = h / 2, obrero, enemigo, casa, x, y, k;
+	ee_image img;
+	size_t i;
+
+#define PUNTERO_ES(cual) do { \
+	int sale = puntero_que_toca(g, w, h); \
+	if (sale != (cual)) { \
+		fprintf(stderr, "  punteros (linea %d): sale el %d y no el %d\n", __LINE__, sale, cual); \
+		return -1; \
+	} \
+} while (0)
+	for (k = 0; k < PUNTEROS; k++) { /* estan todos, y con su transparente */
+		if ((!g->assets_open || puntero_imagen(&g->assets, k, 2, &img, &x, &y) != 0) &&
+			(!g->also_open || puntero_imagen(&g->also, k, 2, &img, &x, &y) != 0)) {
+			if (g->assets_open)
+				return -1;
+			continue;
+		}
+		if (img.width != 64 || img.px[(63 * 64 + 1) * 4 + 3] != 0 || x >= 64 || y >= 64)
+			return -1;
+		ee_image_free(&img);
+	}
+	m->entities[m->capital[0]].alive = m->entities[m->capital[1]].alive = 0;
+	for (i = 0; i < m->n_sources; i++)
+		m->sources[i].remaining = 0.0f;
+	obrero = unidad_en_pixel(g, EE_SK_CITIZEN_ID, mx - 160, my);
+	enemigo = unidad_en_pixel(g, 20, mx, my);
+	if (obrero < 0 || enemigo < 0)
+		return -1;
+	m->entities[enemigo].team = 1;
+	proyecta_entidad(g, &m->entities[enemigo], w, h, &x, &y);
+	raton_mueve(g, x, y, w, h);
+	PUNTERO_ES(PUNTERO_NORMAL); /* nadie elegido */
+	m->entities[obrero].selected = 1;
+	PUNTERO_ES(ee_sk_can_hit(m, &m->entities[obrero], &m->entities[enemigo]) ? PUNTERO_ATACA : PUNTERO_NO);
+	g->modo_marcha = EE_SK_MODO_PATRULLA;
+	PUNTERO_ES(PUNTERO_PATRULLA);
+	g->modo_marcha = 0;
+	g->modo_construccion = EE_SK_HOUSE_ID;
+	PUNTERO_ES(PUNTERO_CONSTRUYE);
+	g->modo_construccion = 0;
+	raton_mueve(g, w - 4, h - 4, w, h); /* encima de un panel, o del suelo */
+	if (hud_bloquea_raton(g, w - 4, h - 4, w, h))
+		PUNTERO_ES(PUNTERO_NORMAL);
+	/* una casa: herida se repara, entera no hace nada */
+	m->entities[enemigo].alive = 0;
+	casa = unidad_en_pixel(g, EE_SK_HOUSE_ID, mx, my);
+	if (casa < 0)
+		return -1;
+	m->entities[casa].under_construction = 0;
+	proyecta_entidad(g, &m->entities[casa], w, h, &x, &y);
+	raton_mueve(g, x, y, w, h);
+	PUNTERO_ES(PUNTERO_NORMAL);
+	m->entities[casa].hp *= 0.5f;
+	PUNTERO_ES(PUNTERO_CONSTRUYE);
+	m->entities[casa].alive = 0;
+	/* un recurso, para quien lo recoge y para quien no */
+	for (i = 0; i < g->n_resources && i < m->n_sources; i++) {
+		m->sources[i].remaining = 100.0f;
+		g->center_x = m->sources[i].x;
+		g->center_y = m->sources[i].y;
+		proyecta_xy(g, m->sources[i].x, m->sources[i].y,
+			altura_xy(&g->terrain, m->sources[i].x, m->sources[i].y) + 0.04f, w, h, &x, &y);
+		if (ee_economy_can_gather(ee_economy_get(&g->economy, EE_SK_CITIZEN_ID),
+			ee_economy_get(&g->economy, m->sources[i].object_id), m->epoch[0]) &&
+			!hud_bloquea_raton(g, x, y, w, h) && recurso_cercano(g, x, y, w, h) == (int)i) {
+			raton_mueve(g, x, y, w, h);
+			if (entidad_bajo_raton(g, w, h) < 0)
+				break;
+		}
+		m->sources[i].remaining = 0.0f;
+	}
+	if (i < g->n_resources && i < m->n_sources) {
+		PUNTERO_ES(PUNTERO_RECOGE);
+		m->entities[obrero].type_id = 20;
+		PUNTERO_ES(PUNTERO_NORMAL);
+	}
+#undef PUNTERO_ES
+	return 0;
+}
+
 /* Recuadro de seleccion y doble clic. */
 static int comprueba_seleccion(play_game *g)
 {
@@ -3760,6 +4233,120 @@ static int comprueba_fuente_elegida(play_game *g)
 	if (recurso_elegido(g) != -1 || recurso_cercano(g, x, y, w, h) == fuente)
 		return -1;
 #undef CLIC
+	return 0;
+}
+
+/* La barra de recursos dice cuantos hay en cada uno, vayan, trabajen o vuelvan cargados. */
+static int comprueba_recogen(play_game *g)
+{
+	ee_sk_match *m = &g->skirmish;
+	int fuente = -1, gente, barcos, antes, k, w = g->width, h = g->height, u, recurso;
+	size_t i;
+	hud_zona z;
+
+	for (i = 0; i < m->n_sources && fuente < 0; i++)
+		if (m->sources[i].dueno < 0 && m->sources[i].object_id != EE_FISH_ID &&
+			!recurso_agotado(g, (int)i))
+			fuente = (int)i;
+	u = fuente < 0 ? -1 : ee_sk_spawn(m, EE_SK_CITIZEN_ID, 0, m->entities[m->capital[0]].x + 2.0f,
+		m->entities[m->capital[0]].y + 2.0f);
+	if (u < 0)
+		return 0;
+	recurso = (int)m->sources[fuente].resource_type;
+	hud_recogen(g, recurso, &antes, &barcos);
+	m->entities[u].state = EE_SK_GATHER;
+	m->entities[u].source = fuente;
+	hud_recogen(g, recurso, &gente, &barcos);
+	if (gente != antes + 1)
+		return -1;
+	/* cargado de otra cosa, cuenta en lo que lleva */
+	m->entities[u].de_vuelta = 1;
+	m->entities[u].carga = 5.0f;
+	m->entities[u].carga_tipo = recurso == EE_RESOURCE_GOLD ? EE_RESOURCE_IRON : EE_RESOURCE_GOLD;
+	hud_recogen(g, recurso, &gente, &barcos);
+	if (gente != antes)
+		return -1;
+	m->entities[u].alive = 0;
+	/* la ficha sale en los seis */
+	for (k = 0; k < 6; k++) {
+		raton_mueve(g, 20 + 60 * k * h / 600, 20 * h / 600, w, h);
+		if (!hud_ficha(g, w, h, &z) || hud_ficha_sin_alt(g, w, h))
+			return -1;
+		g->reloj_ms += 400;
+		if (!hud_ficha_sin_alt(g, w, h))
+			return -1;
+	}
+	raton_mueve(g, w / 2, h / 2, w, h);
+	g->reloj_ms += 400;
+	return hud_ficha_sin_alt(g, w, h) ? -1 : 0;
+}
+
+/* Un clic en algo de otro jugador que se ve ensena de quien es y sus estadisticas, sin elegirlo
+ * ni poder mejorarlo; se olvida al caer, al pasar a ser propio o al elegir algo propio. */
+static int comprueba_ajeno_elegido(play_game *g)
+{
+	static const int ventanas[][2] = { { 640, 480 }, { 800, 600 }, { 1280, 720 }, { 1920, 1080 } };
+	ee_sk_match *m = &g->skirmish;
+	int w = g->width, h = g->height, k, x = 0, y = 0, u, edificio, quien;
+	size_t j;
+
+	for (edificio = 0; edificio < 2; edificio++) {
+		float cx = m->entities[m->capital[0]].x, cy = m->entities[m->capital[0]].y;
+
+		for (k = 0, u = -1; k < 24 && u < 0; k++) {
+			float px = cx + (float)(k % 6 - 3) * 2.0f, py = cy + (float)(k / 6 + 2) * 2.0f;
+
+			if (px < 2.0f || py < 2.0f || px > m->width - 2.0f || py > m->height - 2.0f)
+				continue;
+			u = ee_sk_spawn(m, edificio ? EE_SK_HOUSE_ID : EE_SK_CITIZEN_ID, 1, px, py);
+			if (u < 0)
+				continue;
+			avanza_escaramuza(g, 0.1f);
+			g->center_x = m->entities[u].x;
+			g->center_y = m->entities[u].y;
+			proyecta_entidad(g, &m->entities[u], w, h, &x, &y);
+			raton_mueve(g, x, y, w, h);
+			if (!m->entities[u].alive || hud_bloquea_raton(g, x, y, w, h) ||
+				entidad_bajo_raton(g, w, h) != u) {
+				m->entities[u].alive = 0;
+				u = -1;
+			}
+		}
+		if (u < 0)
+			continue; /* no hay sitio despejado en este mapa */
+#define CLIC(cx, cy) (raton_pulsa(g, EE_PLAY_BOTON_IZQUIERDO, cx, cy, w, h, 0), \
+	raton_suelta(g, EE_PLAY_BOTON_IZQUIERDO, cx, cy, w, h))
+		CLIC(x, y);
+		if (ajeno_elegido(g) != u || recurso_elegido(g) >= 0 || m->entities[u].selected)
+			return -1;
+		for (j = 0; j < sizeof ventanas / sizeof ventanas[0]; j++) {
+			ee_framebuffer fb;
+
+			if (ee_fb_init(&fb, ventanas[j][0], ventanas[j][1]) != 0)
+				return -1;
+			pinta_fotograma(g, &fb);
+			ee_fb_free(&fb);
+		}
+		/* sus casillas no son botones */
+		for (k = 0; k < w * h; k += 7)
+			if (hud_mejora(g, k % w, k / w, w, h, &quien) >= 0)
+				return -1;
+		m->entities[u].team = 0;
+		if (ajeno_elegido(g) != -1)
+			return -1;
+		m->entities[u].team = 1;
+		m->entities[m->capital[0]].selected = 1;
+		if (ajeno_elegido(g) != -1)
+			return -1;
+		m->entities[m->capital[0]].selected = 0;
+		if (ajeno_elegido(g) != u)
+			return -1;
+		m->entities[u].alive = 0;
+		avanza_escaramuza(g, 0.1f);
+		if (g->ajeno_en != -1)
+			return -1;
+#undef CLIC
+	}
 	return 0;
 }
 
@@ -4262,7 +4849,7 @@ static int comprueba_marchas_con_raton(play_game *g)
 /* Color medio del minimapa de un mapa generado, en tierra y en agua. */
 static int color_de_bioma(int bioma, int tierra[3], int agua[3])
 {
-	ee_mapgen_config config = { 5, 1, 0, EE_MAPGEN_MAR_INTERIOR, 0, { 0 } };
+	ee_mapgen_config config = { 5, 1, 0, EE_MAPGEN_MAR_INTERIOR, 0, { 0 }, 0 };
 	hud_zona z = { 0, 0, 64, 64 };
 	ee_framebuffer fb;
 	ee_scn_terrain t;
@@ -4479,8 +5066,12 @@ int comprueba_controles(play_game *g)
 	} controles[] = {
 		{ "recuadro y doble clic", comprueba_seleccion },
 		{ "clic en un recurso", comprueba_fuente_elegida },
+		{ "punteros del raton", comprueba_punteros },
+		{ "cuantos recogen cada recurso", comprueba_recogen },
+		{ "clic en algo de otro jugador", comprueba_ajeno_elegido },
 		{ "comportamiento", comprueba_actitud_con_raton },
 		{ "grupos", comprueba_grupos },
+		{ "vista del ejercito", comprueba_ejercito },
 		{ "puntos de reunion", comprueba_reunion },
 		{ "tarjeta y panel de las colas", comprueba_colas_con_raton },
 		{ "casillas de las mejoras", comprueba_mejoras_con_raton },
@@ -4523,7 +5114,7 @@ int comprueba_controles(play_game *g)
 	if (rc == 0)
 		printf("  controles de escaramuza: recuadro, doble clic, grupos, colas, minimapa, "
 			"ciudadanos parados, avisos de ataque, colores del terreno, "
-			"area del hospital, edificios translucidos, cancelar y reparar y marchas ok\n");
+			"area del hospital, vista del ejercito, edificios translucidos, cancelar y reparar y marchas ok\n");
 	return rc;
 }
 
@@ -5629,6 +6220,88 @@ fin:
 	return menu_salta_a(mn, "inicio", 0) == 0 ? rc : -1;
 }
 
+static void dice_menu(play_menu *mn, const char *texto)
+{
+	teclas_menu(mn, EE_PLAY_TECLA_INTRO, 1);
+	for (; *texto; texto++)
+		teclas_menu(mn, (unsigned char)*texto, 1);
+	teclas_menu(mn, EE_PLAY_TECLA_INTRO, 1);
+}
+
+/* La charla y los trucos en una partida a solas ya abierta, que se queda ganada. */
+static int comprueba_trucos(play_menu *mn)
+{
+	play_game *g = mn->g;
+	ee_sk_match *m = &g->skirmish;
+	float *mio = m->stock[mi_equipo], antes[7], otro[7];
+	int k, rc = -1, curada = -1, ajena = -1;
+	size_t i;
+
+	PIDE(!g->en_red && !m->guion && mn->pantalla == MENU_JUEGO && m->n_jugadores > 1);
+	memcpy(antes, mio, sizeof antes);
+	memcpy(otro, m->stock[1], sizeof otro);
+	/* Esc lo deja; lo que se escribe no son teclas de la partida */
+	teclas_menu(mn, EE_PLAY_TECLA_INTRO, 1);
+	PIDE(mn->red.escribe && menu_escribe(mn));
+	teclas_menu(mn, 'p', 1);
+	PIDE(mn->pantalla == MENU_JUEGO && !strcmp(mn->red.chat, "p"));
+	teclas_menu(mn, EE_PLAY_TECLA_ESC, 1);
+	PIDE(!mn->red.escribe && mn->pantalla == MENU_JUEGO && mn->red.n_mensajes == 0);
+	/* un mensaje cualquiera sale en la pantalla y no cambia nada */
+	dice_menu(mn, "hola a todos");
+	PIDE(!mn->red.escribe && mn->red.n_mensajes == 1 && strstr(mn->red.mensaje[0].texto, "hola a todos"));
+	PIDE(!memcmp(antes, mio, sizeof antes));
+	/* los trucos, sin distinguir mayusculas ni espacios; solo para uno */
+	dice_menu(mn, " You  said WOOD ");
+	PIDE(mio[EE_RESOURCE_WOOD] == antes[EE_RESOURCE_WOOD] + 1000.0f &&
+		mio[EE_RESOURCE_FOOD] == antes[EE_RESOURCE_FOOD] && mn->red.n_mensajes == 3);
+	/* en red es solo un mensaje, y tampoco vale si se corto la conexion */
+	g->en_red = 1;
+	{
+		char respuesta[400];
+
+		PIDE(!trucos_prueba(g, "atm", respuesta, sizeof respuesta));
+		dice_menu(mn, "atm");
+		PIDE(!mn->red.escribe && mio[EE_RESOURCE_GOLD] == antes[EE_RESOURCE_GOLD]);
+	}
+	g->en_red = 0;
+	mn->pantalla = MENU_JUEGO;
+	dice_menu(mn, "the big dig");
+	for (k = EE_RESOURCE_FOOD; k <= EE_RESOURCE_IRON; k++)
+		PIDE(mio[k] == 0.0f);
+	dice_menu(mn, "my name is methos");
+	for (k = EE_RESOURCE_FOOD; k <= EE_RESOURCE_IRON; k++)
+		PIDE(mio[k] == 100000.0f);
+	PIDE(!memcmp(otro, m->stock[1], sizeof otro));
+	if (ee_sk_has_fog(m))
+		for (k = 0; k < 16; k++)
+			PIDE(ee_sk_seen(m, mi_equipo, (float)(m->width * (k % 4 * 2 + 1)) / 8.0f,
+				(float)(m->height * (k / 4 * 2 + 1)) / 8.0f) != EE_SIN_EXPLORAR);
+	for (i = 0; i < m->n_entities; i++) {
+		if (!m->entities[i].alive || m->entities[i].building)
+			continue;
+		if (m->entities[i].team == mi_equipo && curada < 0)
+			curada = (int)i;
+		else if (m->entities[i].team != mi_equipo && ajena < 0)
+			ajena = (int)i;
+	}
+	if (curada >= 0)
+		m->entities[curada].hp *= 0.5f;
+	if (ajena >= 0)
+		m->entities[ajena].hp *= 0.5f;
+	dice_menu(mn, "coffee train");
+	PIDE(curada < 0 || m->entities[curada].hp == m->entities[curada].max_hp);
+	PIDE(ajena < 0 || m->entities[ajena].hp < m->entities[ajena].max_hp);
+	dice_menu(mn, "display cheats");
+	PIDE(mn->red.n_mensajes == RED_MENSAJES);
+	dice_menu(mn, "win");
+	PIDE(resultado_local(g) > 0);
+	rc = 0;
+fin:
+	g->en_red = 0;
+	return rc;
+}
+
 int comprueba_lista_menu(play_menu *mn)
 {
 	int i, malos = 0, con_varios = 0, con_muchos = 0;
@@ -5668,6 +6341,10 @@ int comprueba_lista_menu(play_menu *mn)
 		if (!jugadores_en_su_sitio(mn->g, &con_varios)) {
 			ee_warn("los jugadores de '%s' no son los del mapa", mn->mapas[i].ruta ?
 				mn->mapas[i].ruta : mn->mapas[i].archivo);
+			return -1;
+		}
+		if (i == 0 && comprueba_trucos(mn) != 0) {
+			ee_warn("fallan la charla o los trucos");
 			return -1;
 		}
 		/* con mas de ocho las filas van mas juntas: las pantallas tienen que caber */

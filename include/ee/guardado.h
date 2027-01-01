@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ee/guion.h"
 #include "ee/mapgen.h"
 #include "ee/scn.h"
 #include "ee/skirmish.h"
@@ -58,6 +59,8 @@ typedef struct {
 	int jugadores;                  /* 0 son 2 */
 	int bando[EE_SK_TEAMS];         /* los de ee_sk_set_players */
 	int tipo[EE_SK_TEAMS];          /* EE_CARACTER_*, tambien _AZAR; el del 0 no se usa */
+	int campana;                    /* 1: es una mision de campana, con su guion */
+	int dificultad;                 /* ee_sk_guion.dificultad */
 
 	/* Huellas de lo que se uso: ee_guardado_huella_datos y ee_guardado_huella_mapa. Los otros
 	 * datos son los del segundo juego (--also), o 0. */
@@ -84,6 +87,7 @@ typedef struct {
 	ee_ssa *sigilo; /* para ee_sk_set_stealth, si la partida lo usa; o NULL */
 	const ee_religion_db *religion; /* para ee_sk_set_religion; o NULL */
 	const ee_civ_db *civs; /* para ee_sk_set_civs; o NULL */
+	const ee_guion *guion; /* el del escenario, si es una mision; tiene que durar lo que la partida */
 	float ancho, alto;
 	float (*relieve)(const void *datos, float x, float y);
 	const void *relieve_datos;

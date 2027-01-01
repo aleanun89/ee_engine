@@ -38,6 +38,7 @@ extern "C" {
 #endif
 
 #define EE_SCN_MAX_BLOCKS 16
+#define EE_SCN_MAX_OBJETOS 1400000 /* del mapa: arboles, minas, adornos... */
 #define EE_SCN_TEXT_MAX 512
 #define EE_SCN_NAMES_MAX 2048
 #define EE_SCN_MAX_PLAYERS 16
@@ -191,6 +192,9 @@ float ee_scn_height_at(const ee_scn_terrain *t, float x, float y);
 uint16_t ee_scn_cell_type(const ee_scn_terrain *t, size_t celda);
 uint16_t ee_scn_vertex_type(const ee_scn_terrain *t, size_t vertice);
 unsigned ee_scn_type_id(uint16_t tipo);
+/* Lo pone src/mapgen.c en las celdas de risco que cortan el paso. Los escenarios no traen
+ * nunca ese bit: en ellos los riscos se suben, como hasta ahora. */
+#define EE_SCN_CORTA 0x2000u
 unsigned ee_scn_type_var(uint16_t tipo);
 
 /* Marco del juego (X, Y) y rejilla del .scn (x, y). Un objeto guardado en la
@@ -214,6 +218,15 @@ int ee_scn_get_palm_trees(const ee_scn *s, ee_scn_palm_tree **trees, size_t *n_t
  * interpretados). */
 int ee_scn_get_object_placements(const ee_scn *s, ee_scn_object_placement **objects,
 		size_t *n_objects, uint32_t *n_world_elements);
+
+/* Todos los objetos del bloque mundo, tambien los que ee_scn_get_object_placements se deja. Esa
+ * toma la marca de recurso por la cabecera del elemento, pero va DETRAS del ID y es del mismo
+ * objeto: 1 y la clase de recurso (2 comida ... 6 hierro; 0, ninguno), 1.0f y la cantidad. Como
+ * solo reconoce la de madera, pierde lo que va detras de algo que no es un arbol, sobre todo minas
+ * y adornos. Aqui `subtype_raw` es la cantidad que queda, `id_offset` 0 y `offset`, el del ID.
+ * Los de EE_SCN_OWNER_NEUTRAL son unidades del mundo (ee_scn_get_units), salvo los peces. La usan
+ * las misiones y las escaramuzas. */
+int ee_scn_get_map_objects(const ee_scn *s, ee_scn_object_placement **objects, size_t *n_objects);
 const char *ee_scn_palm_tree_name(uint32_t object_id);
 
 /* Jugadores del bloque mundo (hasta `max_players`). Devuelve 0 si el bloque se
@@ -248,6 +261,52 @@ typedef struct {
  * las relaciones cuadran en los dos sentidos; si no, -1 y *n_bandos queda a 0. Los mapas
  * aleatorios propios no los traen. */
 int ee_scn_get_bandos(const ee_scn *s, ee_scn_bando *bandos, int max_bandos, int *n_bandos);
+
+#define EE_SCN_DENTRO_MAX 24
+
+/* Entidad de un jugador o del mundo (jugador 0: animales, cofres, monumentos y marcadores de
+ * camara), incluidos los transportes con carga y los que empiezan fuera del mapa. */
+typedef struct {
+	ee_scn_player_object o; /* fuera del mapa, con la posicion a cero */
+	int fuera;
+	uint32_t n_dentro; /* las que lleva, y sus referencias: serie y jugador en el byte alto */
+	uint32_t dentro[EE_SCN_DENTRO_MAX];
+} ee_scn_unidad;
+
+/* Todas las entidades del escenario. Los arboles y los recursos van en
+ * ee_scn_get_object_placements, que da su numero de serie en `auxiliary_raw`. La memoria es
+ * del llamante. */
+int ee_scn_get_units(const ee_scn *s, ee_scn_unidad **unidades, size_t *n_unidades);
+
+#define EE_SCN_TECNOLOGIAS_MAX 1200
+
+/* Marcas de una tecnologia en el estado inicial (docs/FORMATOS.md). */
+#define EE_SCN_TEC_HECHA 1u     /* ya investigada */
+#define EE_SCN_TEC_B 2u         /* sin identificar */
+#define EE_SCN_TEC_RETIRADA 4u  /* el escenario no la deja */
+
+/* Con que empieza un jugador: epocas (desde 0), recursos en el orden comida, madera, piedra,
+ * oro y hierro, y las tecnologias. */
+typedef struct {
+	uint32_t player; /* 1..EE_SCN_MAX_PLAYERS */
+	uint32_t n_epocas; /* 14 en el juego base y 15 en la expansion */
+	uint32_t epoca, epoca_inicial, epoca_final;
+	int32_t ajuste_poblacion; /* sumado al tope de poblacion; sin confirmar */
+	uint32_t recursos[5];
+	uint32_t n_tecnologias;
+	struct {
+		uint32_t id;
+		unsigned char marcas;
+	} tecnologias[EE_SCN_TECNOLOGIAS_MAX];
+} ee_scn_inicio;
+
+/* Estado inicial de cada jugador. Devuelve 0 solo si se reconoce el de todos y en un unico
+ * sitio de su cola. */
+int ee_scn_get_inicio(const ee_scn *s, ee_scn_inicio *inicio, int max_inicio, int *n_inicio);
+
+/* Limite de unidades de toda la partida, del bloque de opciones que va detras del mundo; 0 si no
+ * se reconoce. */
+uint32_t ee_scn_get_limite(const ee_scn *s);
 
 #ifdef __cplusplus
 }

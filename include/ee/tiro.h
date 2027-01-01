@@ -17,9 +17,15 @@ extern "C" {
 /* Dice si en la celda (cx, cy) hay algo que pare el tiro. */
 typedef int (*ee_tiro_para)(void *datos, int cx, int cy);
 
+/* Lo que pierde de alcance quien tira por encima de una muralla enemiga, en celdas del marco
+ * del juego. Regla propia, como que los arqueros tiren por encima. */
+#define EE_TIRO_ENCIMA 1.0f
+
 /* 1 si a lo que dispara `tirador` contra `objetivo` lo puede parar una muralla: ataca de
- * lejos, en linea recta y sin que ninguno de los dos vuele. */
+ * lejos, en linea recta, no con flechas, y sin que ninguno de los dos vuele. */
 int ee_tiro_rasante(const ee_economy_object *tirador, const ee_economy_object *objetivo);
+/* 1 si pasa por encima: flechas y tiro parabolico, sin que ninguno de los dos vuele. */
+int ee_tiro_por_encima(const ee_economy_object *tirador, const ee_economy_object *objetivo);
 
 /* Recorre las celdas de la recta de (a0, b0) a (a1, b1), en el marco del juego, sin mirar
  * la de salida ni la de llegada. Devuelve 1 si alguna para el tiro y deja en (*cx, *cy) la

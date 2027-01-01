@@ -1,0 +1,57 @@
+# Los primeros pueblos de la Helade: el muelle de Troas para Calcas y una aldea nueva en Tesalia.
+mision 1
+hasta d8
+reparte comida=2 madera=2
+caza 25
+mantiene c32 18
+espera 60
+construye c34 80,40 ciudadanos:3
+hasta c34=1
+espera 60
+reparte comida=3 madera=2 hierro=3
+entrena c20 26
+hasta c20=26
+avanza c20 66,33
+espera 20
+avanza c20 58,33
+espera 60
+avanza c20 53,29
+espera 60
+mueve c216 z16
+hasta d11
+mueve c216 80,16
+mueve c501 80,16
+mueve ciudadanos:4 62,14
+reparte comida=2 madera=2 hierro=3
+mueve c20 62,16
+espera 30
+construye c36 58,12 ciudadanos:4
+hasta c36=2
+entrena c242 4
+entrena c313 2
+hasta c242=4
+mantiene c20 20
+mata c242 c242
+hasta c313=2 c20=20
+sube c20:10 c313
+espera 30
+baja c313 26,14
+mueve c216 61,14
+mueve c501 61,14
+espera 50
+mueve c313 58,12
+mueve c20 62,14
+espera 45
+sube c216 c313
+sube c501 c313
+sube ciudadanos:6 c313
+espera 25
+baja c313 26,14
+espera 50
+mueve c216 14,15
+mueve c501 14,15
+hasta d25
+construye c43 z3 ciudadanos:6
+construye c34 z3 ciudadanos:6
+hasta d26
+construye c39 z3 ciudadanos:6

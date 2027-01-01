@@ -111,12 +111,17 @@ int ee_sk_commission(const ee_sk_match *m, int team)
 
 int ee_sk_send(ee_sk_match *m, int de, int para, int recurso, int cantidad)
 {
+	int estado;
+
 	if (de < 0 || para < 0 || de >= m->n_jugadores || para >= m->n_jugadores)
 		return EE_ALI_JUGADOR;
 	if (recurso < EE_RESOURCE_FOOD || recurso > EE_RESOURCE_IRON)
 		return EE_ALI_CANTIDAD;
-	return ee_alianzas_envia(&m->alianzas, de, para, recurso, cantidad, ee_sk_commission(m, de),
+	estado = ee_alianzas_envia(&m->alianzas, de, para, recurso, cantidad, ee_sk_commission(m, de),
 		m->stock[de], m->stock[para]);
+	if (estado == EE_ALI_OK)
+		guion_envia(m, de, para, recurso, (float)cantidad);
+	return estado;
 }
 
 void ia_diplomacia(ee_sk_match *m, int team, const ee_caracter *c)

@@ -9,6 +9,8 @@
 
 #include "ee-play.h"
 
+#include "ee/sonidos.h"
+
 #include <stdio.h>
 
 enum { SONIDO_GENERAL = 0, SONIDO_EFECTOS, SONIDO_MUSICA, SONIDO_VOLUMENES };
@@ -31,6 +33,11 @@ void sonido_avanza(play_game *g);
 /* En cada fotograma de la ventana, tambien en los menus: la musica (ee-play-musica.h).
  * `en_partida` es 0 si no hay ninguna abierta. */
 void sonido_fotograma(const play_game *g, int en_partida, float segundos);
+/* Una voz de las campanas: corta la que hubiera de esa clase (0 o 1) y se queda con las muestras
+ * de `audio`, suene o no. Con NULL, solo corta. */
+void sonido_voz(ee_audio *audio, int cual);
+/* Prueba de que la musica del menu calla durante la narracion y vuelve despues. 0 si va bien. */
+int sonido_prueba_narracion(void);
 /* Un boton de la interfaz. */
 void sonido_clic(void);
 

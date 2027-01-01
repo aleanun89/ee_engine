@@ -8,6 +8,7 @@
 #include "ee-play-sonido.h"
 #include "ee-play-efectos.h"
 #include "ee-play-musica.h"
+#include "ee-play-nuclear.h"
 #include "ee/ee.h"
 #include "ee/hilos.h"
 #include "ee/mezclador.h"
@@ -38,6 +39,9 @@
 #define FILA_ALARMA 397 /* "Under Attack" */
 
 #define CANAL_VOZ 1        /* las unidades responden de una en una */
+#define CANAL_GUION 2      /* y el siguiente: lo que hace sonar el guion de una mision */
+#define PRIORIDAD_GUION 30
+#define VOCES_GUION 6      /* las que suenan y las que se estan apagando */
 #define PRIORIDAD_AVISO 20 /* por encima de cualquier categoria de los datos */
 #define PRIORIDAD_VOZ 10
 #define PENDIENTES 256     /* impactos de lo que aun va por el aire */
@@ -84,6 +88,8 @@ static struct {
 	int desactivado, sin_dispositivo, silencio;
 	int volumen[SONIDO_VOLUMENES];  /* 0 a 10 */
 	int cambiado;    /* 1: hay volumenes que guardar */
+	float narracion; /* segundos que le quedan a la voz del guion */
+	float apagada;   /* de 0 a 1: cuanto se ha quitado la musica del menu para oirla */
 	unsigned golpes; /* los propios que ya cuentan para la musica */
 	int abierto;     /* 1: hay adonde mandar la mezcla */
 	FILE *wav;
@@ -161,7 +167,7 @@ static void aplica_volumen(void)
 	/* al cuadrado: el oido nota mejor los pasos */
 	float general = so.silencio ? 0.0f : 0.1f * (float)so.volumen[SONIDO_GENERAL];
 	float efectos = 0.1f * (float)so.volumen[SONIDO_EFECTOS];
-	float musica = 0.1f * (float)so.volumen[SONIDO_MUSICA];
+	float musica = 0.1f * (float)so.volumen[SONIDO_MUSICA] * (1.0f - so.apagada);
 
 	float v[EE_MEZCLA_GRUPOS];
 	int k;
@@ -595,6 +601,7 @@ void sonido_cierra(void)
 	}
 	musica_cierra();
 	libera_datos();
+	sonido_voz(NULL, 0); /* ya no suena nada: las suelta */
 	free(so.visto);
 	so.visto = NULL;
 	so.abierto = 0;
@@ -676,8 +683,27 @@ static void suena_aviso(int32_t fila, int clase)
 		0.0f);
 }
 
+#define APAGA 0.6f    /* segundos en quitarse la musica al empezar la narracion... */
+#define ENCIENDE 1.5f /* ...y en volver */
+
+/* La presentacion de una mision trae su propia musica: mientras se oye, la del menu calla. */
+static void hace_sitio(int en_partida, float segundos)
+{
+	float antes = so.apagada;
+
+	so.narracion = so.narracion > segundos ? so.narracion - segundos : 0.0f;
+	if (!en_partida && so.narracion > 0.0f)
+		so.apagada = fminf(1.0f, so.apagada + segundos / APAGA);
+	else
+		so.apagada = fmaxf(0.0f, so.apagada - segundos / ENCIENDE);
+	if (so.apagada != antes)
+		aplica_volumen();
+}
+
 void sonido_fotograma(const play_game *g, int en_partida, float segundos)
 {
+	if (so.abierto)
+		hace_sitio(en_partida, segundos);
 #ifdef EE_HAVE_SDL
 	if (so.dispositivo && !so.hilo)
 		(void)musica_rellena();
@@ -685,6 +711,93 @@ void sonido_fotograma(const play_game *g, int en_partida, float segundos)
 	if (so.abierto)
 		musica_avanza(!en_partida ? MUSICA_MENU : resultado_local(g) > 0 ? MUSICA_VICTORIA :
 			resultado_local(g) < 0 ? MUSICA_DERROTA : MUSICA_CALMA, segundos);
+}
+
+static ee_audio voces[VOCES_GUION];
+
+/* Suelta las muestras que ya no usa nadie. Con la salida parada. */
+static void suelta_voces(void)
+{
+	int k, j;
+
+	for (k = 0; k < VOCES_GUION; k++) {
+		for (j = 0; voces[k].muestras && j < EE_MEZCLA_HUECOS; j++)
+			if (so.mezcla.voz[j].viva && so.mezcla.voz[j].p.muestras == voces[k].muestras)
+				break;
+		if (voces[k].muestras && j == EE_MEZCLA_HUECOS)
+			ee_audio_libera(&voces[k]);
+	}
+}
+
+void sonido_voz(ee_audio *audio, int cual)
+{
+	static int numero;
+	ee_mezcla_pedido p;
+	int k, libre = -1;
+
+	bloquea();
+	ee_mezclador_corta(&so.mezcla, CANAL_GUION + cual);
+	suelta_voces();
+	suelta();
+	if (cual == 0)
+		so.narracion = 0.0f;
+	for (k = 0; k < VOCES_GUION && libre < 0; k++)
+		if (!voces[k].muestras)
+			libre = k;
+	if (!audio)
+		return;
+	if (!so.abierto || libre < 0) {
+		ee_audio_libera(audio);
+		return;
+	}
+	voces[libre] = *audio;
+	memset(audio, 0, sizeof *audio);
+	memset(&p, 0, sizeof p);
+	p.muestras = voces[libre].muestras;
+	p.cuadros = voces[libre].cuadros;
+	p.frecuencia = voces[libre].frecuencia;
+	p.canales = voces[libre].canales;
+	p.clave = -1 - (numero = (numero + 1) % 1000); /* ninguna fila */
+	p.canal = CANAL_GUION + cual;
+	p.prioridad = PRIORIDAD_GUION;
+	p.grupo = EE_MEZCLA_INTERFAZ;
+	p.volumen = 0.95f;
+	if (cual == 0 && p.frecuencia)
+		so.narracion = (float)p.cuadros / (float)p.frecuencia;
+	bloquea();
+	(void)ee_mezclador_suena(&so.mezcla, &p);
+	suelta();
+}
+
+int sonido_prueba_narracion(void)
+{
+	float normal, voz;
+	int k, rc = -1;
+
+	if (so.abierto) /* solo sin salida: no se toca lo que este sonando */
+		return 0;
+	so.narracion = so.apagada = 0.0f;
+	aplica_volumen();
+	normal = so.mezcla.volumen[EE_MEZCLA_MUSICA];
+	voz = so.mezcla.volumen[EE_MEZCLA_INTERFAZ];
+	so.narracion = 5.0f;
+	for (k = 0; k < 20; k++)
+		hace_sitio(0, 0.1f);
+	if (!(normal > 0.0f) || so.mezcla.volumen[EE_MEZCLA_MUSICA] > 0.0f ||
+		so.mezcla.volumen[EE_MEZCLA_INTERFAZ] != voz)
+		goto fin;
+	/* al acabar vuelve a lo de antes, y dentro de la partida no se toca */
+	for (k = 0; k < 60; k++)
+		hace_sitio(0, 0.1f);
+	if (so.mezcla.volumen[EE_MEZCLA_MUSICA] != normal)
+		goto fin;
+	so.narracion = 5.0f;
+	hace_sitio(1, 0.1f);
+	rc = so.mezcla.volumen[EE_MEZCLA_MUSICA] == normal ? 0 : -1;
+fin:
+	so.narracion = so.apagada = 0.0f;
+	aplica_volumen();
+	return rc;
 }
 
 void sonido_clic(void)
@@ -1215,6 +1328,10 @@ void sonido_avanza(play_game *g)
 	}
 	so.n_visto = n;
 	suenan_impactos(g, m->time);
+	for (i = 0; !primera && i < EE_SK_ESTALLIDOS && i < m->n_estallidos; i++) /* los misiles, como la bomba */
+		if (nuclear_es_misil(&m->estallidos[i]) && m->estallidos[i].cuando > so.tiempo && m->estallidos[i].cuando <= m->time)
+			suena_en(g, ee_sonidos_resuelve(&so.db, EE_SK_B29_ID, EE_SUCESO_IMPACTO, 0),
+				m->estallidos[i].x, m->estallidos[i].y, m->estallidos[i].equipo, SO_IMPACTO);
 	suena_religion(g, so.tiempo, m->time, primera);
 	if (m->epoch[mi_equipo] > so.epoca)
 		suena_aviso(FILA_EPOCA, SO_EPOCA);

@@ -54,6 +54,15 @@ static void apaga(ee_mezclador *m, ee_mezcla_voz *v)
 	m->cortadas++;
 }
 
+void ee_mezclador_corta(ee_mezclador *m, int canal)
+{
+	int k;
+
+	for (k = 0; canal && k < EE_MEZCLA_HUECOS; k++)
+		if (m->voz[k].viva == 1 && m->voz[k].p.canal == canal)
+			apaga(m, &m->voz[k]);
+}
+
 /* La que menos importa: la de menor prioridad y, entre iguales, la mas floja. Con
  * `clave`, solo entre las de ese sonido. */
 static ee_mezcla_voz *la_menor(ee_mezclador *m, int con_clave, int clave)
@@ -112,9 +121,7 @@ int ee_mezclador_suena(ee_mezclador *m, const ee_mezcla_pedido *p)
 	}
 	if (quita)
 		apaga(m, quita);
-	for (k = 0; p->canal && k < EE_MEZCLA_HUECOS; k++)
-		if (m->voz[k].viva == 1 && m->voz[k].p.canal == p->canal)
-			apaga(m, &m->voz[k]);
+	ee_mezclador_corta(m, p->canal);
 	memset(hueco, 0, sizeof *hueco);
 	hueco->p = *p;
 	if (hueco->p.volumen > 1.0f)

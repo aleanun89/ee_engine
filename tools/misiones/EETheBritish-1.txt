@@ -1,0 +1,93 @@
+# El retorno del joven Guillermo: las dos aldeas, el puente, Falaise y el castillo.
+mision 1
+espera 25
+avanza todos 33,14
+hasta d4
+espera 45
+avanza todos 13,42
+espera 40
+avanza todos 12,60
+hasta d7
+espera 60
+avanza todos 12,68
+hasta d8
+espera 10
+avanza todos 11,90
+espera 60
+avanza todos 16,117
+hasta d10
+espera 45
+avanza todos 43,86
+espera 90
+avanza todos 50,70
+espera 60
+mata todos o13
+avanza todos 62,72
+espera 15
+mata todos o44
+avanza todos 75,93
+hasta d18
+reparte madera=1
+espera 55
+construye c52 82,100 ciudadanos:3
+hasta c52=1
+construye c42 82,100 ciudadanos:3
+construye c42 82,100 ciudadanos:3
+construye c42 82,100 ciudadanos:3
+construye c42 82,100 ciudadanos:3
+construye c42 82,100 ciudadanos:3
+reparte comida=2 madera=1
+mantiene c32 26
+avanza soldados 104,101
+espera 60
+avanza soldados 118,93
+hasta d23
+avanza soldados 94,72
+hasta d34
+espera 45
+elige o95
+hasta d36
+elige todos
+espera 5
+elige o95
+espera 10
+elige todos
+espera 5
+elige o95
+espera 10
+avanza soldados-c177 101,46
+espera 20
+avanza c105 100,48
+espera 40
+mata soldados-c177 o116
+mata soldados-c177 j5 60
+espera 10
+construye c43 102,41 ciudadanos:3
+hasta c43=1
+recoge ciudadanos:10 oro 104,39
+reparte comida=3 madera=3 oro=3
+mantiene c17 60
+construye c52 88,107 ciudadanos:3
+hasta c52=2
+construye c42 88,107 ciudadanos:3
+construye c42 88,107 ciudadanos:3
+construye c54 78,104 ciudadanos:3
+avanza soldados 78,96
+avanza c105 78,100
+hasta c17=44
+avanza soldados-c177 86,117
+espera 60
+mata c105 c463 65
+mueve c105 86,108
+avanza c17 86,120
+espera 40
+mata c17 o110 90
+hasta c17=50
+avanza soldados-c177 86,120
+espera 50
+mata c105 c463 60
+# primero, por donde entrar
+mata soldados-c177 c469 400
+mata soldados-c177 o110
+mata soldados-c177 o42
+hasta d31

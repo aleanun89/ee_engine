@@ -1,0 +1,45 @@
+# Combate y defensa: cada arma contra la suya, la muralla de Constantinopla y la puerta de Nicomedia.
+mision 5
+hasta d2
+entrena c25 6
+hasta d10
+espera 2
+mata c25 c136
+hasta d14
+entrena c22 6
+hasta d22
+espera 2
+mata c22 c10
+hasta d23
+entrena c12 6
+hasta d32
+espera 2
+mata c12 c296
+hasta d35
+# lo que no se ha visto no se puede construir
+mueve ciudadanos 39,36
+espera 30
+mueve ciudadanos 27,49
+espera 30
+muralla ciudadanos 25,50 42,33
+hasta d36
+mueve ciudadanos 31,56
+espera 40
+muralla ciudadanos 25,50 34,59
+hasta d38
+espera 16
+puerta ciudadanos 33,42
+hasta d39
+construye c462 38,46 ciudadanos:5
+hasta c462=1
+construye c462 40,46 ciudadanos
+hasta d40 c462=2
+entrena c14 2
+entrena c104 2
+hasta d45
+sube c14 o64
+sube c104 o64
+hasta d46
+baja c111 z23
+hasta d47
+mata todos o95

@@ -11,8 +11,8 @@ the game and never modifies it.
 
 ## Where it stands
 
-**You can play full skirmish games**, against the computer or with other people. **Campaigns do not work yet**: their maps open as skirmishes, without the story or the scripting. The
-project is under development, so some rules and numbers are approximations, and you will run into bugs.
+**You can play full skirmish games**, against the computer or with other people. **Campaigns now open**, with their objectives, dialogue and voices, but only
+11 of the 55 missions have been won from start to finish; the others may have a step that cannot be completed. The project is under development, so some rules and numbers are approximations, and you will run into bugs.
 
 | System | Status |
 |---|---|
@@ -30,10 +30,11 @@ project is under development, so some rules and numbers are approximations, and 
 - **All fifteen epochs:** gathering, building and research, with the costs and times found in the game data.
 - **Combat:** on land, at sea, in the air and on space maps, with walls, religion and calamities, robots, heroes and wonders.
 - **Civilizations:** the ones in the game and the ones you create.
+- **Campaigns:** those of both games, with difficulty levels and saved progress. [How far each mission has been tested](docs/CAMPANAS.md#escenarios) (in Spanish).
 - **Multiplayer:** over a local network, or over the internet with a room code. For internet play, someone in the group runs a small server, either free in the cloud or on their own machine.
 - **Conveniences:** saved games, optional fog of war, rally points, unit groups, patrols and escorts, full screen, and graphics card rendering.
 
-**Still missing**, above all: campaigns, ambient sound and the original music (you can add your own `.mp3` files), and computer players that use everything in the expansion. The full
+**Still missing**, above all: finishing and checking the campaigns, ambient sound and the original music (you can add your own `.mp3` files), and computer players that use everything in the expansion. The full
 list is in the [manual](docs/MANUAL.md#17-qué-falta-respecto-al-juego-original), in Spanish.
 
 | | |
@@ -60,7 +61,7 @@ It has been tested with a Spanish copy. Other editions may behave differently, s
 
 ### With a prebuilt package (Windows and Linux)
 
-1. Download the latest ZIP from [Releases](../../releases) and unpack it.
+1. Download the latest ZIP from [Releases](../../releases) and unpack it. It may lag behind what is described here.
 2. Create a folder named `juego` ("game") next to `LEEME.txt` and copy your game folder into it.
 3. Run `Jugar.bat` on Windows or `./jugar.sh` on Linux.
 

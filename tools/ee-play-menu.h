@@ -26,7 +26,9 @@ enum {
 	MENU_CIVS,      /* civilizaciones: ee-play-civs.c */
 	MENU_RED,       /* partidas de la red local */
 	MENU_SALA,      /* quienes van a jugar la que se ha creado o en la que se ha entrado */
-	MENU_CORTADA    /* se ha perdido la conexion a media partida */
+	MENU_CORTADA,   /* se ha perdido la conexion a media partida */
+	MENU_CAMPANAS,  /* las campanas y sus misiones: ee-play-misiones.c */
+	MENU_MISION     /* lo que se lee antes de empezar una */
 };
 
 /* Controles. El orden no importa: el de cada pantalla lo da menu_compone. */
@@ -66,6 +68,8 @@ enum {
 	MENU_ID_SALA_BANDO = MENU_ID_SALA_CIV + EE_SK_TEAMS,
 	MENU_ID_SALA_FIN = MENU_ID_SALA_BANDO + EE_SK_TEAMS,
 	MENU_ID_RED_INTERNET,
+	MENU_ID_CAMPANAS, MENU_ID_CAMPANA, MENU_ID_MISIONES, MENU_ID_DIFICULTAD, MENU_ID_MISION,
+	MENU_ID_ESCUCHA, MENU_ID_SIGUIENTE, MENU_ID_OBJETIVOS,
 	MENU_ID_ULTIMO
 };
 
@@ -92,6 +96,7 @@ typedef struct {
 	hud_zona previa, mapa;         /* ficha del mapa y su miniatura */
 	hud_zona nota;                 /* donde va el error o la nota */
 	hud_zona resumen, charla;      /* de la sala: a que se juega y los mensajes */
+	hud_zona relato;               /* de una mision: su historia y sus instrucciones */
 	menu_control control[MENU_CONTROLES];
 	int n;
 } menu_geo;
@@ -128,6 +133,7 @@ typedef struct {
 	int aleatorio;
 	int tamano, bioma, forma;
 	uint32_t semilla;
+	int antiguo; /* ee_mapgen_config.antiguo; solo de una partida cargada */
 	int epoca_final; /* como play_game.epoca_final */
 	int maravillas, maravillas_minutos;  /* como los de play_game */
 	int epoca, limite, ritmo, reservas, rival, exploracion, mejoras;
@@ -140,6 +146,8 @@ typedef struct {
 	int bandos_a_mano; /* en un escenario; si no, sus alianzas son las del mapa */
 	int epocas_mapa;   /* en un escenario, cada uno empieza en la suya y no en `epoca` */
 	int del_mapa;      /* los que trae el escenario, o 0 si aun no se ha leido */
+	/* Con guion, lo que se juega es la mision, que es de ese mapa, y lo demas no cuenta */
+	int con_guion, campana, mision, dificultad;
 } menu_eleccion;
 
 typedef struct play_menu {
@@ -190,6 +198,8 @@ typedef struct play_menu {
 	play_red red;
 	menu_eleccion antes;  /* lo elegido antes de cambiar las opciones de la sala */
 	int expulsa;          /* a quien, mientras se confirma */
+	int primera_mision;   /* la primera fila que se ve de su lista */
+	struct play_misiones *misiones; /* las campanas: ee-play-misiones.c */
 	float auto_hora;      /* minuto de la partida del siguiente guardado automatico, en segundos */
 } play_menu;
 

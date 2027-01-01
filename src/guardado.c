@@ -33,13 +33,14 @@
 #define VERSION 5u         /* 2: una cola de entrenamiento por edificio; 3: mejoras por puntos;
                             * 4: hasta ocho jugadores, con sus alianzas y su tipo;
                             * 5: hasta doce, y cada uno con la epoca del mapa */
+#define REPARTO_ACTUAL 2u  /* el generador de mapas de hoy, en la cabecera (EE_MAPGEN_ACTUAL) */
 #define VERSION_OCHO 4u    /* se lee: solo cambia que trae ocho equipos y no EE_SK_TEAMS */
 #define CABEZA 32u         /* firma, version, secciones, tamano y huella */
 #define CABEZA_SECCION 20u /* nombre, marcas, version y longitud */
 #define OBLIGATORIA 1u     /* quien no la conozca no puede cargar la partida */
 #define MAYOR_ESCLAVOS 10000000u
 #define MAX_SECCIONES 64u
-#define MAX_FUENTES 1000000u
+#define MAX_FUENTES 2000000u
 #define MAX_TIPO 65535     /* identificadores de objeto y de tecnologia */
 #define MARGEN 1000.0f     /* lo que puede salirse del mapa una posicion, en celdas */
 #define MAYOR 1.0e9f       /* ningun numero de la partida pasa de aqui */
@@ -136,7 +137,12 @@ static const campo campos_entidad[] = {
 	/* y las armas de los portaaviones, que son una regla extra */
 	E(arma, 0, EE_SK_ARMAS - 1), ER(arma_falta, POSITIVO), EI(arma_blanco, ENTIDAD_1, 0),
 	/* escoltar y explorar */
-	EI(escolta, ENTIDAD_1, 0), E(marcha_puesto, 0, EE_SK_MAX_ENTITIES)
+	EI(escolta, ENTIDAD_1, 0), E(marcha_puesto, 0, EE_SK_MAX_ENTITIES),
+	/* y lo que les ha hecho el guion de una mision */
+	EN(marcas, 2 * EE_SK_MARCA_ADORNO - 1), E(ficha, 0, EE_SG_FICHAS_MAX),
+	ER(sin_salto, POSITIVO),
+	/* y las bombas de los aviones B */
+	E(bombas, 0, EE_AVION_B_BOMBAS)
 };
 
 static const campo campos_fuente[] = {
@@ -236,7 +242,10 @@ static const campo campos_mejora[] = {
 	CAMPO(ee_mejora, pagado, 1, REAL, POSITIVO, 0, 0),
 	/* el combustible vino despues: va al final y falta en las partidas de antes */
 	PUNTOS(puntos, EE_MEJORA_COMBUSTIBLE, 1, EE_MEJORAS_POR_ESTADISTICA),
-	PUNTOS(peso, EE_MEJORA_COMBUSTIBLE, 1, EE_MEJORAS_POR_ESTADISTICA * EE_MEJORAS_PESO)
+	PUNTOS(peso, EE_MEJORA_COMBUSTIBLE, 1, EE_MEJORAS_POR_ESTADISTICA * EE_MEJORAS_PESO),
+	/* y el blindaje, despues todavia */
+	PUNTOS(puntos, EE_MEJORA_BLINDAJE, 1, EE_MEJORAS_POR_ESTADISTICA),
+	PUNTOS(peso, EE_MEJORA_BLINDAJE, 1, EE_MEJORAS_POR_ESTADISTICA * EE_MEJORAS_PESO)
 };
 
 #define P(c, menor, mayor) CAMPO(ee_sk_match, c, 1, ENTERO, FIJO, menor, mayor)
@@ -288,6 +297,7 @@ static const struct {
 	size_t donde, bytes;
 } aparte[] = {
 	APARTE(entities), APARTE(n_entities), APARTE(sources), APARTE(n_sources), APARTE(avance),
+	APARTE(fuentes),
 	APARTE(ia),
 	APARTE(colas), APARTE(n_colas), APARTE(max_colas),
 	APARTE(granjas), APARTE(researched), APARTE(researched_n), APARTE(ticks), APARTE(caminos),
@@ -306,6 +316,8 @@ static const struct {
 	APARTE(religion),
 	/* secciones CIVI y PODE */
 	APARTE(civs),
+	/* seccion GUIO */
+	APARTE(guion),
 	/* seccion MEJO; el modo va en la tabla */
 	APARTE(mejoras.lista), APARTE(mejoras.n), APARTE(mejoras.caben),
 	/* solo son dibujo: se empieza sin ninguno */
@@ -322,7 +334,7 @@ static const struct {
 	typedef char ha_cambiado_##s##_apunta_el_campo_en_guardado_c[ \
 		sizeof(s) == (sizeof(void *) == 4 ? (en_32) : sizeof(long) == 4 ? (en_windows) : (en_64)) ? \
 		1 : -1]
-TAMANO(ee_sk_entity, 572, 572, 572);
+TAMANO(ee_sk_entity, 588, 588, 588);
 TAMANO(ee_sk_source, 28, 28, 28);
 TAMANO(ee_granja_lazo, 8, 8, 8);
 TAMANO(ee_granjas, 24, 12, 24);
@@ -332,7 +344,7 @@ TAMANO(ee_sk_ia, 104, 104, 104);
 TAMANO(ee_alianzas, 4672, 4672, 4672);
 TAMANO(ee_sk_cola, 1296, 1296, 1296);
 TAMANO(ee_variante, 8, 8, 8);
-TAMANO(ee_mejora, 124, 124, 124);
+TAMANO(ee_mejora, 132, 132, 132);
 TAMANO(ee_misil, 68, 68, 68);
 TAMANO(ee_misiles, 24, 12, 24);
 TAMANO(ee_recuerdo, 60, 60, 60);
@@ -341,7 +353,9 @@ typedef struct ee_sk_niebla niebla_entera;
 TAMANO(ee_vision, 128, 100, 128);
 TAMANO(ee_recuerdos, 64, 32, 64);
 TAMANO(niebla_entera, 864, 784, 864);
-TAMANO(ee_sk_match, 11712, 11556, 11712);
+TAMANO(ee_sk_match, 11728, 11564, 11728);
+/* Esta, en pon_guion y lee_guion. */
+TAMANO(ee_sg_ficha, 64, 64, 64);
 /* Esta, en pon_civs y lee_civs. */
 TAMANO(ee_sk_civ_de, 1088, 1068, 1088);
 TAMANO(ee_sk_poderes_de, 40, 40, 40);
@@ -349,9 +363,9 @@ TAMANO(ee_sk_poderes_de, 40, 40, 40);
 TAMANO(ee_calamidad, 36, 36, 36);
 TAMANO(ee_cal_mal, 12, 12, 12);
 /* Los tipos de celda y de camino que conoce la seccion PASO. */
-typedef char han_cambiado_los_caminos_mira_guardado_c[EE_PASO_MURO == 5 &&
-	EE_PASO_PUERTA == 6 && EE_PASO_EDIFICIO == 6 + EE_PATHS_TEAMS &&
-	EE_PASO_TIPOS == 6 + 2 * EE_PATHS_TEAMS && EE_ANDA_ASALTO == 2 * EE_PATHS_TEAMS &&
+typedef char han_cambiado_los_caminos_mira_guardado_c[EE_PASO_MURO == 6 &&
+	EE_PASO_PUERTA == 7 && EE_PASO_EDIFICIO == 7 + EE_PATHS_TEAMS &&
+	EE_PASO_TIPOS == 7 + 2 * EE_PATHS_TEAMS && EE_ANDA_ASALTO == 2 * EE_PATHS_TEAMS &&
 	EE_ANDA_NADA == 2 * EE_PATHS_TEAMS + 3 && EE_ANDA_CLASES == 3 * EE_PATHS_TEAMS + 3 ? 1 : -1];
 
 #define CUANTOS(t) (sizeof (t) / sizeof (t)[0])
@@ -903,6 +917,116 @@ static void pon_civs(ee_guardado_bufer *b, const struct ee_sk_civs *c)
 	}
 }
 
+/* El guion de una mision: por donde va. Lo que dice se vuelve a leer de su escenario. */
+static void pon_guion(ee_guardado_bufer *b, const ee_sk_guion *q)
+{
+	const ee_guion *g = q->g;
+	size_t i, n;
+	int k, r;
+
+	pon_u32(b, 1); /* version */
+	pon_u32(b, g->n_disparadores);
+	pon_u32(b, g->n_efectos);
+	pon_u32(b, g->n_objetos);
+	pon_u32(b, g->n_zonas);
+	pon_u32(b, q->n_epocas);
+	for (k = 0; k <= EE_SCN_MAX_PLAYERS; k++)
+		pon_u32(b, (uint32_t)q->equipo[k]);
+	pon_u32(b, q->azar);
+	pon_u32(b, q->reloj);
+	pon_float(b, q->resto);
+	pon_u32(b, q->segundo);
+	pon_u32(b, q->numeradas);
+	for (i = 0; i < g->n_disparadores; i++) {
+		pon_u32(b, q->disparadores[i].encendido | (uint32_t)q->disparadores[i].disparado << 1);
+		pon_u32(b, q->disparadores[i].cierta);
+	}
+	pon_u32(b, (uint32_t)q->n_esperas);
+	for (i = 0; i < q->n_esperas; i++) {
+		pon_u32(b, q->esperas[i].efecto);
+		pon_u32(b, q->esperas[i].cuando);
+		pon_u32(b, q->esperas[i].numero);
+		pon_u32(b, q->esperas[i].de_cine);
+	}
+	pon_u32(b, (uint32_t)q->n_fichas);
+	for (i = 0; i < q->n_fichas; i++) {
+		const ee_sg_ficha *f = &q->fichas[i];
+
+		pon_u32(b, f->usada);
+		if (!f->usada)
+			continue;
+		pon_u32(b, f->ref);
+		pon_u32(b, (uint32_t)f->entidad);
+		pon_u32(b, f->tipo);
+		pon_u32(b, (uint32_t)f->equipo);
+		pon_float(b, f->x);
+		pon_float(b, f->y);
+		pon_float(b, f->antes_x);
+		pon_float(b, f->antes_y);
+		for (k = 0; k < EE_SG_VARIABLES_UNIDAD; k++)
+			pon_u32(b, (uint32_t)f->variable[k]);
+		pon_float(b, f->cadaver);
+		pon_float(b, f->dura_mas);
+		pon_float(b, f->escala);
+		pon_float(b, f->comida);
+	}
+	pon_u32(b, (uint32_t)q->n_fuentes);
+	for (i = 0; i < q->n_fuentes; i++) {
+		pon_u32(b, q->fuentes[i].serie);
+		pon_u32(b, (uint32_t)q->fuentes[i].fuente);
+	}
+	pon_u32(b, (uint32_t)q->n_fijas);
+	for (i = 0; i < q->n_fijas; i++) {
+		pon_u32(b, q->fijas[i].objeto);
+		pon_u32(b, (uint32_t)q->fijas[i].miembro);
+	}
+	pon_u32(b, (uint32_t)q->n_nombres);
+	for (i = 0; i < q->n_nombres; i++) {
+		pon_u32(b, (uint32_t)q->nombres[i].equipo);
+		pon_u32(b, q->nombres[i].tipo);
+		pon_u32(b, q->nombres[i].efecto);
+	}
+	pon_u32(b, (uint32_t)q->n_textos);
+	for (i = 0; i < q->n_textos; i++)
+		pon_u32(b, q->textos[i]);
+	pon_u32(b, (uint32_t)q->n_quietos);
+	for (i = 0; i < q->n_quietos; i++)
+		pon_u32(b, q->quietos[i]);
+	/* de las tecnologias, solo las que ha tocado */
+	n = q->n_tecnologias * EE_SK_TEAMS;
+	pon_u32(b, (uint32_t)q->n_tecnologias);
+	for (i = 0, k = 0; i < n; i++)
+		k += q->tecnologias[i] != 0;
+	pon_u32(b, (uint32_t)k);
+	for (i = 0; i < n; i++)
+		if (q->tecnologias[i]) {
+			pon_u32(b, (uint32_t)i);
+			pon_u32(b, q->tecnologias[i]);
+		}
+	for (k = 0; k < EE_SK_TEAMS; k++) {
+		for (r = 0; r < EE_SG_VARIABLES; r++)
+			pon_u32(b, (uint32_t)q->variable[k][r]);
+		for (r = 0; r < EE_SG_RECURSOS; r++) {
+			pon_float(b, q->recogido[k][r]);
+			pon_float(b, q->enviado[k][r]);
+			pon_float(b, q->recibido[k][r]);
+		}
+		pon_u32(b, (uint32_t)q->puntos_civ[k]);
+		pon_u32(b, (uint32_t)q->tope[k]);
+		pon_u32(b, (uint32_t)q->epoca_final[k]);
+	}
+	pon_u32(b, q->ve_todo);
+	pon_u32(b, q->cine);
+	pon_float(b, q->cine_velocidad);
+	pon_float(b, q->hora);
+	pon_float(b, q->ciclo);
+	pon_u32(b, q->dificultad);
+	pon_u32(b, q->sin_hacer);
+	pon_u32(b, q->dudosas);
+	pon_u32(b, q->hechos);
+	pon_u32(b, q->disparos);
+}
+
 static void pon_estado(ee_guardado_bufer *b, const ee_sk_match *m)
 {
 	const void *base[TABLAS_SIEMPRE];
@@ -991,6 +1115,11 @@ static void pon_estado(ee_guardado_bufer *b, const ee_sk_match *m)
 		for (k = 0; k < EE_SK_TEAMS; k++)
 			poderes[k] = m->civs->de[k].poderes;
 		pon_registros(b, TABLA_PODERES, poderes, EE_SK_TEAMS);
+		cierra_seccion(b, s);
+	}
+	if (m->guion) {
+		s = abre_seccion(b, "GUIO");
+		pon_guion(b, m->guion);
 		cierra_seccion(b, s);
 	}
 }
@@ -1334,7 +1463,9 @@ static int revisa_cabecera(const ee_guardado_cabecera *c, char *error, size_t n_
 	} else if (c->origen != EE_GUARDADO_ALEATORIO || c->aleatorio.tamano < 0 ||
 		c->aleatorio.tamano >= EE_MAPGEN_TAMANOS || c->aleatorio.bioma < 0 ||
 		c->aleatorio.bioma >= EE_MAPGEN_BIOMAS || c->aleatorio.forma < 0 ||
-		c->aleatorio.forma >= EE_MAPGEN_FORMAS) {
+		c->aleatorio.forma >= EE_MAPGEN_FORMAS || c->aleatorio.antiguo < 0 ||
+		c->aleatorio.antiguo >= EE_MAPGEN_ANTIGUOS ||
+		(c->aleatorio.antiguo && c->aleatorio.forma > EE_MAPGEN_LLANURAS)) {
 		return falla(error, n_error, "la partida guardada no dice bien cual es su mapa");
 	} else if (!ee_mapgen_lado(c->aleatorio.tamano)) {
 		return falla(error, n_error, "un mapa tan grande solo se abre con la version de 64 bits");
@@ -1405,6 +1536,13 @@ static void pon_cabecera(ee_guardado_bufer *b, const ee_guardado_cabecera *c)
 	pon_float(b, c->alto);
 	pon_u32(b, (uint32_t)c->maravillas);
 	pon_u32(b, (uint32_t)c->maravillas_minutos);
+	/* en el fichero, 0 es el segundo reparto, que es el que habia cuando se empezo a escribir */
+	pon_u32(b, c->aleatorio.antiguo == EE_MAPGEN_ACTUAL ? REPARTO_ACTUAL :
+		c->aleatorio.antiguo == EE_MAPGEN_SEGUNDO ? 0u : 1u);
+	if (c->campana) { /* las demas quedan como siempre */
+		pon_u32(b, (uint32_t)c->campana);
+		pon_u32(b, (uint32_t)c->dificultad);
+	}
 	cierra_seccion(b, s);
 }
 
@@ -1455,6 +1593,21 @@ static int lee_cabecera(lector *l, ee_guardado_cabecera *c, char *error, size_t 
 		c->maravillas = (int)lee_u32(l);
 	if (!l->corto && l->i < l->n)
 		c->maravillas_minutos = (int)lee_u32(l);
+	/* sin decirlo, el mapa aleatorio es de cuando tenian menos bosques y peces */
+	c->aleatorio.antiguo = c->origen == EE_GUARDADO_ALEATORIO ? EE_MAPGEN_PRIMERO : EE_MAPGEN_ACTUAL;
+	if (!l->corto && l->i < l->n)
+	{
+		uint32_t reparto = lee_u32(l);
+
+		c->aleatorio.antiguo = reparto == REPARTO_ACTUAL ? EE_MAPGEN_ACTUAL :
+			reparto == 0 ? EE_MAPGEN_SEGUNDO : reparto == 1 ? EE_MAPGEN_PRIMERO : -1;
+	}
+	if (!l->corto && l->i < l->n) {
+		c->campana = (int)lee_u32(l);
+		c->dificultad = (int)lee_u32(l);
+		if (c->campana != 1 || c->dificultad < 0 || c->dificultad > 2)
+			return falla(error, n_error, "no se entiende que mision es");
+	}
 	return se_ha_acabado(l, "CABE", error, n_error) != 0 || revisa_cabecera(c, error, n_error) != 0 ?
 		-1 : 0;
 }
@@ -1937,8 +2090,196 @@ static int revisa_partida(const ee_sk_match *m, const limites *x, char *error, s
 
 /* Lee el estado en `m`, recien puesto a cero con ee_sk_init. Con `montar`, `m` tiene ya su
  * arbol y se le ponen los bonos. */
-static int lee_estado(indice *x, ee_sk_match *m, const ee_techtree_db *arbol, int montar,
-		int exploracion, caminos_leidos *paso, char *error, size_t n_error)
+/* Cuantos registros de `cada` palabras hay, si caben en lo que queda. */
+static int cuantos_caben(lector *l, size_t cada, size_t *n)
+{
+	*n = lee_u32(l);
+	return !l->corto && *n <= (l->n - l->i) / (4u * cada);
+}
+
+static int lee_guion(lector *l, ee_sk_match *m, const ee_guion *g, float mapa, char *error,
+		size_t n_error)
+{
+	int equipo[EE_SCN_MAX_PLAYERS + 1], k, r, bien;
+	uint32_t epocas, i32;
+	ee_sk_guion *q;
+	size_t i, n, tocadas;
+
+	if (!g)
+		return falla(error, n_error, "la partida guardada es de una mision y falta su guion");
+	if (lee_u32(l) != 1u || lee_u32(l) != g->n_disparadores || lee_u32(l) != g->n_efectos ||
+		lee_u32(l) != g->n_objetos || lee_u32(l) != g->n_zonas)
+		return falla(error, n_error, "el guion de la mision no es el mismo");
+	epocas = lee_u32(l);
+	for (k = 0; k <= EE_SCN_MAX_PLAYERS; k++) {
+		equipo[k] = (int)lee_u32(l);
+		if (equipo[k] < -1 || equipo[k] >= m->n_jugadores)
+			return falla(error, n_error, "GUIO: jugador que no existe");
+	}
+	/* las fichas de las entidades son las del fichero */
+	n = m->n_entities;
+	m->n_entities = 0;
+	k = ee_sk_guion_pon(m, g, equipo, epocas, 1);
+	m->n_entities = n;
+	if (k != 0)
+		return falla(error, n_error, "GUIO: no vale");
+	q = m->guion;
+	q->azar = lee_u32(l);
+	q->reloj = lee_u32(l);
+	q->resto = lee_float(l);
+	q->segundo = lee_u32(l);
+	q->numeradas = lee_u32(l);
+	bien = real_vale(q->resto, POSITIVO, mapa) && q->segundo <= q->reloj / 1000u + 1u;
+	for (i = 0; i < g->n_disparadores; i++) {
+		i32 = lee_u32(l);
+		bien &= i32 <= 3u;
+		q->disparadores[i].encendido = i32 & 1u;
+		q->disparadores[i].disparado = (unsigned char)((i32 >> 1) & 1u);
+		q->disparadores[i].cierta = lee_u32(l);
+	}
+	if (!bien || !cuantos_caben(l, 4, &n))
+		return falla(error, n_error, "GUIO: no valen sus disparadores");
+	q->esperas = (ee_sg_espera *)ee_calloc(n + 1, sizeof *q->esperas);
+	q->n_esperas = q->caben_esperas = n;
+	for (i = 0; i < n; i++) {
+		q->esperas[i].efecto = lee_u32(l);
+		q->esperas[i].cuando = lee_u32(l);
+		q->esperas[i].numero = lee_u32(l);
+		q->esperas[i].de_cine = lee_u32(l);
+		bien &= q->esperas[i].efecto && q->esperas[i].efecto <= g->n_efectos &&
+			q->esperas[i].de_cine <= (EE_SG_SE_PIERDE | EE_SG_NO_PARA);
+	}
+	if (!bien || !cuantos_caben(l, 1, &n) || n > EE_SG_FICHAS_MAX)
+		return falla(error, n_error, "GUIO: no valen sus efectos");
+	free(q->fichas);
+	q->fichas = (ee_sg_ficha *)ee_calloc(n + 1, sizeof *q->fichas);
+	q->n_fichas = q->caben_fichas = n;
+	q->libre = n;
+	for (i = 0; i < n && bien; i++) {
+		ee_sg_ficha *f = &q->fichas[i];
+
+		f->usada = lee_u32(l);
+		bien &= f->usada <= 1u;
+		if (!f->usada) {
+			if (i < q->libre)
+				q->libre = i;
+			continue;
+		}
+		f->ref = lee_u32(l);
+		f->entidad = (int32_t)lee_u32(l);
+		f->tipo = lee_u32(l);
+		f->equipo = (int32_t)lee_u32(l);
+		f->x = lee_float(l);
+		f->y = lee_float(l);
+		f->antes_x = lee_float(l);
+		f->antes_y = lee_float(l);
+		for (k = 0; k < EE_SG_VARIABLES_UNIDAD; k++)
+			f->variable[k] = (int32_t)lee_u32(l);
+		f->cadaver = lee_float(l);
+		f->dura_mas = lee_float(l);
+		f->escala = lee_float(l);
+		f->comida = lee_float(l);
+		bien &= f->entidad >= -1 && f->entidad < (int32_t)m->n_entities && f->tipo <= MAX_TIPO &&
+			f->equipo >= 0 && f->equipo < m->n_jugadores && real_vale(f->x, SITIO, mapa) &&
+			real_vale(f->y, SITIO, mapa) && real_vale(f->antes_x, SITIO, mapa) &&
+			real_vale(f->antes_y, SITIO, mapa) && real_vale(f->cadaver, POSITIVO, mapa) &&
+			real_vale(f->dura_mas, LIBRE, mapa) && real_vale(f->escala, POSITIVO, mapa) &&
+			real_vale(f->comida, LIBRE, mapa);
+	}
+	for (i = 0; i < m->n_entities && bien; i++)
+		bien = (size_t)m->entities[i].ficha <= n;
+	if (l->corto || !bien || !cuantos_caben(l, 2, &n))
+		return falla(error, n_error, "GUIO: no valen sus unidades");
+	q->fuentes = (ee_sg_fuente *)ee_calloc(n + 1, sizeof *q->fuentes);
+	q->n_fuentes = n;
+	for (i = 0; i < n; i++) {
+		q->fuentes[i].serie = lee_u32(l);
+		q->fuentes[i].fuente = (int32_t)lee_u32(l);
+		bien &= q->fuentes[i].fuente >= 0 && (size_t)q->fuentes[i].fuente < m->n_sources &&
+			(!i || q->fuentes[i].serie >= q->fuentes[i - 1].serie);
+	}
+	if (!bien || !cuantos_caben(l, 2, &n))
+		return falla(error, n_error, "GUIO: no valen sus fuentes");
+	q->fijas = (ee_sg_fija *)ee_calloc(n + 1, sizeof *q->fijas);
+	q->n_fijas = q->caben_fijas = n;
+	for (i = 0; i < n; i++) {
+		int32_t v;
+
+		q->fijas[i].objeto = lee_u32(l);
+		v = q->fijas[i].miembro = (int32_t)lee_u32(l);
+		bien &= q->fijas[i].objeto && q->fijas[i].objeto <= g->n_objetos &&
+			(v < 0 ? (size_t)~v < m->n_sources : (size_t)v < q->n_fichas);
+	}
+	if (!bien || !cuantos_caben(l, 3, &n))
+		return falla(error, n_error, "GUIO: no valen sus objetos");
+	q->nombres = (ee_sg_nombre *)ee_calloc(n + 1, sizeof *q->nombres);
+	q->n_nombres = q->caben_nombres = n;
+	for (i = 0; i < n; i++) {
+		q->nombres[i].equipo = (int32_t)lee_u32(l);
+		q->nombres[i].tipo = lee_u32(l);
+		q->nombres[i].efecto = lee_u32(l);
+		bien &= q->nombres[i].efecto && q->nombres[i].efecto <= g->n_efectos;
+	}
+	if (!bien || !cuantos_caben(l, 1, &n))
+		return falla(error, n_error, "GUIO: no valen sus nombres");
+	q->textos = (uint32_t *)ee_calloc(n + 1, sizeof *q->textos);
+	q->n_textos = q->caben_textos = n;
+	for (i = 0; i < n; i++) {
+		q->textos[i] = lee_u32(l);
+		bien &= q->textos[i] && q->textos[i] <= g->n_efectos;
+	}
+	if (!bien || !cuantos_caben(l, 1, &n))
+		return falla(error, n_error, "GUIO: no valen sus textos");
+	q->quietos = (uint32_t *)ee_calloc(n + 1, sizeof *q->quietos);
+	q->n_quietos = q->caben_quietos = n;
+	for (i = 0; i < n; i++)
+		q->quietos[i] = lee_u32(l);
+	n = lee_u32(l);
+	if (n > MAX_TIPO + 1u || !cuantos_caben(l, 2, &tocadas))
+		return falla(error, n_error, "GUIO: no valen sus tecnologias");
+	free(q->tecnologias);
+	q->tecnologias = (unsigned char *)ee_calloc(n * EE_SK_TEAMS, 1);
+	q->n_tecnologias = n;
+	for (i = 0; i < tocadas; i++) {
+		size_t cual = lee_u32(l);
+
+		i32 = lee_u32(l);
+		if (cual >= n * EE_SK_TEAMS || !i32 || i32 > EE_SG_TEC_DADA)
+			return falla(error, n_error, "GUIO: no valen sus tecnologias");
+		q->tecnologias[cual] = (unsigned char)i32;
+	}
+	for (k = 0; k < EE_SK_TEAMS; k++) {
+		for (r = 0; r < EE_SG_VARIABLES; r++)
+			q->variable[k][r] = (int32_t)lee_u32(l);
+		for (r = 0; r < EE_SG_RECURSOS; r++) {
+			q->recogido[k][r] = lee_float(l);
+			q->enviado[k][r] = lee_float(l);
+			q->recibido[k][r] = lee_float(l);
+			bien &= real_vale(q->recogido[k][r], POSITIVO, mapa) &&
+				real_vale(q->enviado[k][r], POSITIVO, mapa) &&
+				real_vale(q->recibido[k][r], POSITIVO, mapa);
+		}
+		q->puntos_civ[k] = (int32_t)lee_u32(l);
+		q->tope[k] = (int32_t)lee_u32(l);
+		q->epoca_final[k] = (int32_t)lee_u32(l);
+	}
+	q->ve_todo = lee_u32(l);
+	q->cine = lee_u32(l);
+	q->cine_velocidad = lee_float(l);
+	q->hora = lee_float(l);
+	q->ciclo = lee_float(l);
+	q->dificultad = lee_u32(l);
+	q->sin_hacer = lee_u32(l);
+	q->dudosas = lee_u32(l);
+	q->hechos = lee_u32(l);
+	q->disparos = lee_u32(l);
+	bien &= q->cine <= 1u && real_vale(q->cine_velocidad, POSITIVO, mapa) &&
+		real_vale(q->hora, POSITIVO, mapa) && real_vale(q->ciclo, POSITIVO, mapa) && q->dificultad <= 2u;
+	return !bien ? falla(error, n_error, "GUIO: no vale") : se_ha_acabado(l, "GUIO", error, n_error);
+}
+
+static int lee_estado(indice *x, ee_sk_match *m, const ee_techtree_db *arbol, const ee_guion *guion,
+		int montar, int exploracion, caminos_leidos *paso, char *error, size_t n_error)
 {
 	static const size_t tope[TABLAS_SIEMPRE] = { 1, EE_SK_TEAMS, EE_SK_MAX_ENTITIES, EE_SK_TEAMS, EE_SK_TEAMS,
 		EE_SK_MAX_ENTITIES, MAX_FUENTES, MAX_FUENTES, EE_SK_MAX_ENTITIES,
@@ -2053,6 +2394,11 @@ static int lee_estado(indice *x, ee_sk_match *m, const ee_techtree_db *arbol, in
 				return -1;
 		}
 	}
+	if (hay_seccion(x, "GUIO")) {
+		l = busca_seccion(x, "GUIO", error, n_error);
+		if (!l || lee_guion(l, m, guion, lim.mapa, error, n_error) != 0)
+			return -1;
+	}
 	l = busca_seccion(x, "INVE", error, n_error);
 	if (!l || lee_investigado(l, m, arbol, error, n_error) != 0)
 		return -1;
@@ -2079,7 +2425,7 @@ static int interpreta(const void *datos, size_t n, const ee_guardado_entorno *w,
 		size_t n_error)
 {
 	static const char conocidas[][5] = { "CABE", "ALIA", "INVE", "BONO", "PASO", "NIEB",
-		"RELI", "CIVI", "VIST" };
+		"RELI", "CIVI", "VIST", "GUIO" };
 	indice x;
 	lector *l;
 	uint32_t i;
@@ -2107,7 +2453,7 @@ static int interpreta(const void *datos, size_t n, const ee_guardado_entorno *w,
 		return falla(error, n_error, "la partida se guardo con otros datos del juego");
 	if (c->mapa_huella != w->mapa_huella || c->ancho != w->ancho || c->alto != w->alto)
 		return falla(error, n_error, "el mapa no es el mismo con el que se guardo la partida");
-	if (lee_estado(&x, m, w->techtree, montar, c->exploracion, paso, error, n_error) != 0)
+	if (lee_estado(&x, m, w->techtree, w->guion, montar, c->exploracion, paso, error, n_error) != 0)
 		return -1;
 	for (i = 0; w->economy && i < EE_SK_TEAMS; i++)
 		if (m->epoch[i] >= w->economy->n_epochs)
@@ -2238,6 +2584,7 @@ int ee_guardado_escribe(const ee_sk_match *m, const ee_guardado_cabecera *cabece
 	w.datos = c.datos;
 	w.otros_datos = c.otros_datos;
 	w.mapa_huella = c.mapa_huella;
+	w.guion = m->guion ? m->guion->g : NULL;
 	ee_sk_init(&prueba, m->economy, m->width, m->height, 1.0f);
 	rc = salida->n > EE_GUARDADO_MAYOR ? falla(error, n_error, "la partida es demasiado grande") :
 		interpreta(salida->datos, salida->n, &w, &prueba, 0, &leida, &v, &paso, error, n_error);

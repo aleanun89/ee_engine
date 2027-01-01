@@ -62,13 +62,15 @@ static uint32_t portaaviones_de(const ee_sk_match *m, int team)
 	return 0;
 }
 
-static uint32_t avion_embarcado(const ee_sk_match *m, int team)
+/* El que se entrena ahora: con `bombas`, su version B. */
+static uint32_t avion_embarcado(const ee_sk_match *m, int team, int bombas)
 {
 	uint32_t ids[EE_SK_ROSTER_MAX];
 	size_t n = ee_sk_roster_air(m, ids, EE_SK_ROSTER_MAX), i;
 
 	for (i = 0; i < n; i++)
-		if (ee_sk_is_naval_plane(m, ids[i]) && ee_sk_available(m, team, ids[i]))
+		if (ee_sk_is_naval_plane(m, ids[i]) && ee_sk_available(m, team, ids[i]) &&
+			(ee_avion_b_normal(ids[i]) != 0) == bombas)
 			return ids[i];
 	return 0;
 }
@@ -267,10 +269,27 @@ static void arma_portaaviones(ee_sk_match *m, int team, int quien)
 	(void)ee_sk_order_weapon(m, team, quien, k, cuales[k]);
 }
 
+/* Y mejora su blindaje con lo que le sobra de verdad. */
+static void blinda_portaaviones(ee_sk_match *m, int team, uint32_t tipo)
+{
+	float coste[7];
+	int r;
+
+	if (ee_sk_upgrade_state(m, team, tipo, EE_MEJORA_BLINDAJE) != EE_SK_MEJORA_OK ||
+		ee_sk_upgrade_cost(m, team, tipo, EE_MEJORA_BLINDAJE, coste) != 0)
+		return;
+	for (r = 0; r < 7; r++)
+		if (coste[r] > 0.0f && m->stock[team][r] - m->ia[team].reserva[r] < 4.0f * coste[r])
+			return;
+	(void)ee_sk_upgrade(m, team, tipo, EE_MEJORA_BLINDAJE);
+}
+
 void ia_flota_actua(ee_sk_match *m, int team, const marina_ia *mar, const flota_ia *v, int ataca)
 {
 	int listos[8], n = 0, guia = -1, k;
-	uint32_t avion = v->portaaviones ? avion_embarcado(m, team) : 0;
+	/* mitad y mitad */
+	uint32_t aviones[2] = { v->portaaviones ? avion_embarcado(m, team, 0) : 0,
+		v->portaaviones ? avion_embarcado(m, team, 1) : 0 };
 	size_t i;
 
 	if (!v->submarinos && !v->portaaviones && !v->medicos)
@@ -288,10 +307,13 @@ void ia_flota_actua(ee_sk_match *m, int team, const marina_ia *mar, const flota_
 		if (ee_sk_is_carrier(e)) {
 			const ee_sk_cola *cola = ee_sk_queue_of(m, quien);
 
+			int lleva = ee_sk_planes_aboard(m, quien, &vuelan) + vuelan;
+			uint32_t avion = aviones[lleva % 2 && aviones[1] ? 1 : 0];
 			float coste[7];
 
 			arma_portaaviones(m, team, quien);
-			if (!avion || cola || ee_sk_planes_aboard(m, quien, &vuelan) + vuelan >= A_BORDO ||
+			blinda_portaaviones(m, team, e->type_id);
+			if (!avion || cola || lleva >= A_BORDO ||
 				ee_sk_team_cost(m, team, avion, coste) != 0)
 				continue;
 			for (k = 0; k < 7 && (coste[k] <= 0.0f || m->stock[team][k] - m->ia[team].reserva[k] >=

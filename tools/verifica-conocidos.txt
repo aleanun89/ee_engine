@@ -3,12 +3,10 @@
 # arregla o cambia, la verificacion avisa y hay que quitar o revisar la linea.
 # No se anaden lineas para tapar una regresion.
 escaramuza aoc/AOCAsian/een1ve1s_a1 - una nueva dinastía|592 registros, 592 dentro del mapa, 429 con la altura del terreno, 19 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
-escaramuza aoc/AOCAsian/een1ve1s_a2 - el punto de inflexión|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
 escaramuza aoc/AOCAsian/een1ve1s_a3 - mirando las estrellas|675 registros, 675 dentro del mapa, 366 con la altura del terreno, 102 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCAsian/een1ve1s_a4 - el ojo de dios|325 registros, 325 dentro del mapa, 257 con la altura del terreno, 0 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCAsian/een1ve1s_a5 - insurrección en la nave fantasma|729 registros, 729 dentro del mapa, 551 con la altura del terreno, 0 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCAsian/een1ve1s_a6 - el porvenir|617 registros, 617 dentro del mapa, 424 con la altura del terreno, 0 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
-escaramuza aoc/AOCPacific/een1ve1s_p1 - ataque al portaaviones|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
 escaramuza aoc/AOCPacific/een1ve1s_p2 - operación atalaya|850 registros, 849 dentro del mapa, 516 con la altura del terreno, 30 con z = 0|1 de los objetos fuera del mapa; ademas, menos del 80 % cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCPacific/een1ve1s_p3 - lucha encarnizada|603 registros, 603 dentro del mapa, 314 con la altura del terreno, 37 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCPacific/een1ve1s_p4 - merodeadores de merrill|772 registros, 771 dentro del mapa, 606 con la altura del terreno, 12 con z = 0|1 de los objetos fuera del mapa; causa sin identificar
@@ -17,13 +15,5 @@ escaramuza aoc/AOCPacific/een1ve1s_p6 - la picadora de carne|418 registros, 418 
 escaramuza aoc/AOCRoman/een1ve1s_r1 - soldados de roma|993 registros, 993 dentro del mapa, 771 con la altura del terreno, 0 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCRoman/een1ve1s_r2 - restauración de la república|339 registros, 339 dentro del mapa, 207 con la altura del terreno, 2 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCRoman/een1ve1s_r3 - un conquistador aprende su oficio|576 registros, 576 dentro del mapa, 323 con la altura del terreno, 34 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
-escaramuza aoc/AOCRoman/een1ve1s_r5 - cruzar el rubicón|1209 registros, 1209 dentro del mapa, 949 con la altura del terreno, 21 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
 escaramuza aoc/AOCRoman/een1ve1s_r6 - faraón de roma|903 registros, 903 dentro del mapa, 572 con la altura del terreno, 8 con z = 0|menos del 80 % de los objetos cuadra con la altura; causa sin identificar
-escaramuza base/EETheFuture/een1ve1s_el cocodrilo|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
-escaramuza base/EETheGermans/een1ve1s_el barón rojo |hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
-escaramuza base/EETheGermans/een1ve1s_el somme|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
-escaramuza base/EETheGermans/een1ve1s_la caballería del aire|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
-escaramuza base/EETheGermans/een1ve1s_la guerra relámpago|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)
 escaramuza base/EETheGermans/een1ve1s_oferta y demanda|259 registros, 257 dentro del mapa, 224 con la altura del terreno, 6 con z = 0|2 de los objetos fuera del mapa; causa sin identificar
-escaramuza base/EETheGermans/een1ve1s_operación león marino|1403 registros, 1403 dentro del mapa, 1118 con la altura del terreno, 97 con z = 0|modelos .cem que el lector aun no admite; ademas, menos del 80 % cuadra con la altura
-escaramuza base/EETheGermans/een1ve1s_preparativos para la invasión|hay modelos del mapa en el archivo que no se pudieron cargar|modelos .cem que el lector aun no admite (version 3 o sin malla)

@@ -9,7 +9,7 @@
  *
  *   cabecera
  *     0x00  "SSMF"                     4 bytes
- *     0x04  version                    u32 (2; la 3 tiene otra disposicion)
+ *     0x04  version                    u32 (2; la 3, en docs/FORMATOS.md)
  *     0x08  A                          u32  triangulos del mayor nivel
  *     0x0c  V                          u32  vertices del nodo
  *     0x10  P                          u32  puntos de anclaje
@@ -64,8 +64,9 @@ extern "C" {
 /* Tope de fotogramas de animacion por nodo. */
 #define EE_CEM_MAX_FRAMES 1024
 
-/* Versiones vistas en los ficheros del juego. La 3 tiene otra disposicion y
- * de momento solo se lee su cabecera. */
+/* Versiones vistas en los ficheros del juego. La 3 (once modelos del juego base) tiene
+ * otra disposicion, descrita en docs/FORMATOS.md; al leerla queda como la 2, con un solo
+ * nivel de detalle. */
 #define EE_CEM_VERSION_2 2u
 #define EE_CEM_VERSION_3 0x00030001u
 
@@ -133,6 +134,10 @@ typedef struct {
 	float radius;    /* radio de la esfera envolvente */
 
 	size_t chunk_offset; /* posicion del bloque SSMF en el fichero */
+	/* Solo en la version 3: cuantos puntos de anclaje hay y donde estan en el fichero sus
+	 * nombres y, en el fotograma 0, sus posiciones; ancla_paso, hasta las del siguiente. */
+	uint32_t anclas;
+	size_t ancla_nombres, ancla_puntos, ancla_paso;
 	int has_mesh;        /* 1 si hay indices y vertices */
 } ee_cem;
 

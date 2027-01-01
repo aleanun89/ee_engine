@@ -6,6 +6,8 @@
  * fotograma sea identico en 32 y 64 bits. Los textos van en latin-1. */
 #define _POSIX_C_SOURCE 200809L
 #include "ee-play-hud.h"
+#include "ee-play-campana.h"
+#include "ee-play-ejercito.h"
 #include "ee-play-sonido.h"
 #include "ee-play-maravillas.h"
 #include "ee-play-niebla.h"
@@ -173,7 +175,7 @@ void hud_redondo(ee_framebuffer *fb, int x, int y, int w, int h, int r,
 
 /* Retrato del objeto en un recuadro redondeado. `apagado`: 1 lo oscurece y 2 ademas
  * le quita el color. 0 si no tiene retrato. */
-static int hud_miniatura(const play_game *g, ee_framebuffer *fb, uint32_t id, int x, int y,
+int hud_miniatura(const play_game *g, ee_framebuffer *fb, uint32_t id, int x, int y,
 		int w, int h, int r, int apagado)
 {
 	const ee_image *img = miniatura_de(g, id);
@@ -215,8 +217,17 @@ static int hud_miniatura(const play_game *g, ee_framebuffer *fb, uint32_t id, in
 			hud_mezcla(fb, x + i, y + j, (uint32_t)suma[0] << 16 | (uint32_t)suma[1] << 8 |
 				(uint32_t)suma[2], hud_cobertura(i, j, w, h, r));
 		}
+	if (ee_avion_b_normal(id) && w >= 16) {
+		/* llevan el retrato del normal: una B los distingue */
+		int lado = hud_max(9, 2 * hud_min(w, h) / 5);
+
+		hud_redondo(fb, x + w - lado, y, lado, lado, 2, HUD_ACENTO, 235);
+		hud_texto(fb, x + w - lado + (lado - hud_ancho_texto("B", lado - 2, 1)) / 2, y + 1, lado - 2, 1,
+			HUD_FONDO, "B");
+	}
 	return 1;
 }
+
 
 void hud_contorno(ee_framebuffer *fb, int x, int y, int w, int h, int r, int grosor,
 		uint32_t color, int alfa)
@@ -251,7 +262,7 @@ void hud_panel(ee_framebuffer *fb, const hud_zona *z, int r)
 }
 
 /* Barra de avance o de vida: `parte` de `total`. */
-static void hud_barra(ee_framebuffer *fb, int x, int y, int w, int h, int parte, int total,
+void hud_barra(ee_framebuffer *fb, int x, int y, int w, int h, int parte, int total,
 		uint32_t color)
 {
 	int lleno = total > 0 ? (int)((int64_t)w * hud_limita(parte, 0, total) / total) : 0;
@@ -1018,6 +1029,12 @@ static int hud_icono_objeto(uint32_t id, int edificio)
 
 /* ---------------------------------------------------------------- textos */
 
+void hud_retrato(const play_game *g, ee_framebuffer *fb, uint32_t id, int x, int y, int lado, int r)
+{
+	if (!hud_miniatura(g, fb, id, x, y, lado, lado, r, 0))
+		hud_icono(fb, x + lado / 8, y + lado / 8, lado * 3 / 4, hud_icono_objeto(id, 0), HUD_PROPIO);
+}
+
 /* Nombre latin-1 en ASCII, para los sitios que no usan la letra del HUD (el
  * titulo de la ventana). */
 void nombre_ascii(const char *origen, char *destino, size_t n)
@@ -1178,14 +1195,31 @@ static void texto_medida(float v, char *buf, size_t n)
 		snprintf(buf, n, "%d", decimas / 10);
 }
 
+/* "Zona 1,7" o, si el dano baja por fuera, "Zona 1,7 a 2,6"; vacia si no da en zona. */
+static void texto_zona(const ee_sk_match *m, int equipo, uint32_t id, char *buf, size_t n)
+{
+	ee_sk_zona zona;
+	char entero[16], borde[16];
+
+	buf[0] = '\0';
+	if (!ee_sk_area(m, equipo, id, &zona) || zona.borde < 0.25f)
+		return;
+	texto_medida(zona.entero, entero, sizeof entero);
+	texto_medida(zona.borde, borde, sizeof borde);
+	if (zona.borde > zona.entero)
+		snprintf(buf, n, "Zona %s a %s", entero, borde);
+	else
+		snprintf(buf, n, "Zona %s", entero);
+}
+
 /* Que cura el objeto, o una cadena vacia. */
-static void texto_cura(const ee_sk_match *m, uint32_t id, char *buf, size_t n)
+static void texto_cura(const ee_sk_match *m, int equipo, uint32_t id, char *buf, size_t n)
 {
 	ee_sk_heal c;
 	char ritmo[16], radio[16];
 
 	buf[0] = '\0';
-	if (!ee_sk_heals(m, mi_equipo, id, &c))
+	if (!ee_sk_heals(m, equipo, id, &c))
 		return;
 	texto_medida(c.ritmo, ritmo, sizeof ritmo);
 	texto_medida(c.radio, radio, sizeof radio);
@@ -1288,23 +1322,23 @@ static void texto_reserva(float v, char *buf, size_t n)
 /* ------------------------------------------------------------- geometria */
 
 /* Las medidas estan dadas para 800x600 y crecen con la ventana. */
-static int hud_u(const hud_geo *geo, int v)
+int hud_u(const hud_geo *geo, int v)
 {
 	return (v * geo->escala + 50) / 100;
 }
 
 /* Cuerpos de letra: menor, normal y titulo (altura de la mayuscula). */
-static int hud_menor(const hud_geo *geo)
+int hud_menor(const hud_geo *geo)
 {
 	return hud_max(hud_u(geo, 8), 7);
 }
 
-static int hud_cuerpo(const hud_geo *geo)
+int hud_cuerpo(const hud_geo *geo)
 {
 	return hud_max(hud_u(geo, 9), 8);
 }
 
-static int hud_titulo(const hud_geo *geo)
+int hud_titulo(const hud_geo *geo)
 {
 	return hud_max(hud_u(geo, 11), 9);
 }
@@ -1503,6 +1537,12 @@ size_t hud_lista_edificios(const play_game *g, uint32_t *ids)
 		}
 		if (!poder || ee_sk_civ_power(&g->skirmish, mi_equipo, poder))
 			ids[n++] = ee_sk_current(&g->skirmish, mi_equipo, ids[i]);
+	}
+	if (ee_sk_can_found(&g->skirmish, mi_equipo) && total < EE_SK_ROSTER_MAX) {
+		/* en una mision, el capitolio que falta va el primero */
+		memmove(ids + 1, ids, n * sizeof *ids);
+		ids[0] = EE_SK_CAPITAL_ID;
+		n++;
 	}
 	for (i = 0; i < k; i++)
 		ids[n++] = espacio[i];
@@ -1906,9 +1946,12 @@ int hud_casilla_orden(const play_game *g, int mx, int my, int w, int h)
 int hud_bloquea_raton(const play_game *g, int mx, int my, int w, int h)
 {
 	hud_geo geo;
+	int cual;
 
 	if (!hud_geometria(g, w, h, &geo))
 		return 0;
+	if (ejercito_pieza(g, mx, my, w, h, &cual) != EJ_NADA)
+		return 1;
 	return hud_dentro(&geo.recursos, mx, my) || hud_dentro(&geo.epoca, mx, my) ||
 		hud_dentro(&geo.ficha, mx, my) || hud_dentro(&geo.tarjeta, mx, my) ||
 		hud_dentro(&geo.minimapa, mx, my) || hud_dentro(&geo.armas, mx, my) ||
@@ -2072,6 +2115,7 @@ void hud_terreno(ee_framebuffer *fb, const hud_zona *z, const ee_scn_terrain *t,
 		}
 }
 
+#define MUCHAS_FUENTES 60000u
 /* Lo que no cambia de un fotograma a otro en el minimapa, ya pintado: terreno y fuentes. */
 static struct {
 	ee_framebuffer fb; /* sin profundidad */
@@ -2079,6 +2123,7 @@ static struct {
 	const ee_scn_terrain *terreno;
 	const ee_suelo *suelo;
 	uint32_t clave; /* de las fuentes que se ven */
+	int espera;     /* fotogramas desde que se miro */
 } fondo_mapa;
 
 void hud_olvida_minimapa(void)
@@ -2103,6 +2148,12 @@ static void prepara_fondo_mapa(const play_game *g, const hud_zona *z)
 	uint32_t clave = 2166136261u;
 	size_t i;
 
+	/* con muchisimos arboles no se mira en cada fotograma si alguno se ha acabado */
+	if (fondo_mapa.listo && m->n_sources > MUCHAS_FUENTES && ++fondo_mapa.espera < 64 &&
+		fondo_mapa.fb.width == z->w && fondo_mapa.fb.height == z->h &&
+		fondo_mapa.terreno == t && fondo_mapa.suelo == suelo)
+		return;
+	fondo_mapa.espera = 0;
 	for (i = 0; i < m->n_sources; i++)
 		if (fuente_en_mapa(&m->sources[i]))
 			clave = (clave ^ (uint32_t)i) * 16777619u;
@@ -2174,7 +2225,7 @@ static void hud_minimapa(const play_game *g, ee_framebuffer *fb, const hud_geo *
 	const ee_scn_terrain *t = &g->terrain;
 	const ee_sk_match *m = &g->skirmish;
 	const hud_zona *z = &geo->mapa;
-	float ex, ey;
+	float ex, ey, bx, by;
 	int i, pasada;
 
 	hud_panel(fb, &geo->minimapa, hud_u(geo, 8));
@@ -2197,13 +2248,18 @@ static void hud_minimapa(const play_game *g, ee_framebuffer *fb, const hud_geo *
 		for (i = 0; i < (int)m->n_entities; i++) {
 			const ee_sk_entity *e = &m->entities[i];
 
-			if (!e->alive || ee_sk_hidden(m, e) || (e->selected ? 2 : (e->building ? 0 : 1)) != pasada)
+			if (!e->alive || ee_sk_hidden(m, e) || e->team == ee_sk_mundo(m) ||
+				(e->selected ? 2 : (e->building ? 0 : 1)) != pasada)
 				continue;
 			hud_punto_mapa(fb, z, z->x + (int)(e->x * ex),
 				z->y + z->h - 1 - (int)(e->y * ey), hud_u(geo, e->building ? 3 : 2),
 				e->selected ? HUD_ACENTO : color_de_equipo(g, e->team));
 		}
 	hud_maravillas_mapa(g, fb, geo, ex, ey);
+	/* las bengalas del guion de una mision */
+	for (i = 0; campana_bengala(g, i, &bx, &by); i++)
+		if (g->reloj_ms / 250 % 2 == 0)
+			hud_marca_mapa(fb, geo, bx * ex, by * ey, hud_u(geo, 11), HUD_ACENTO);
 	/* el ultimo golpe recibido parpadea */
 	if (g->ataque_ms > 0 && (g->ataque_ms / 250) % 2 == 0)
 		hud_marca_mapa(fb, geo, m->golpe_x[mi_equipo] * ex, m->golpe_y[mi_equipo] * ey,
@@ -2651,8 +2707,8 @@ static void hud_seleccion_varias(const play_game *g, ee_framebuffer *fb, const h
 }
 
 /* Ataque de la unidad, con el tipo de su golpe, o lo que cura. */
-static void texto_armas(const ee_sk_match *m, uint32_t id, const ee_sk_stats *stats, char *buf,
-		size_t n)
+static void texto_armas(const ee_sk_match *m, int equipo, uint32_t id, const ee_sk_stats *stats,
+		char *buf, size_t n)
 {
 	static const char *const golpe[EE_ARMOURS] = {
 		"choque", "flecha", "punzante", "bala", "l\xe1ser"
@@ -2660,20 +2716,23 @@ static void texto_armas(const ee_sk_match *m, uint32_t id, const ee_sk_stats *st
 	const ee_economy_object *o = m->economy ? ee_economy_get(m->economy, id) : NULL;
 	int alcance = (int)(stats->alcance_juego * 10.0f + 0.5f);
 
-	if (stats->golpe > 0.0f)
-		snprintf(buf, n, "Ataque %d%s%s%s   Alcance %d,%d", (int)stats->golpe,
+	if (stats->golpe > 0.0f) {
+		char zona[48];
+
+		texto_zona(m, equipo, id, zona, sizeof zona);
+		snprintf(buf, n, "Ataque %d%s%s%s   Alcance %d,%d%s%s", (int)stats->golpe,
 			o && o->damage_type < EE_ARMOURS ? " (" : "",
 			o && o->damage_type < EE_ARMOURS ? golpe[o->damage_type] : "",
-			o && o->damage_type < EE_ARMOURS ? ")" : "", alcance / 10, alcance % 10);
-	else
-		texto_cura(m, id, buf, n);
+			o && o->damage_type < EE_ARMOURS ? ")" : "", alcance / 10, alcance % 10,
+			zona[0] ? "   " : "", zona);
+	} else
+		texto_cura(m, equipo, id, buf, n);
 	if (!buf[0])
 		snprintf(buf, n, "Sin armas");
 }
 
 /* ----------------------------------------------- estadisticas y mejoras */
 
-static int hud_encima(const play_game *g, const hud_zona *z);
 
 /* Las casillas de las estadisticas de una unidad, que son tambien los botones de mejorarlas:
  * vida, ataque, alcance, velocidad y, en los aviones, combustible arriba, y las cinco
@@ -2700,10 +2759,13 @@ static const struct {
 	{ EE_MEJORA_ARMADURA + 4, 1, 203, 47, ICONO_ESCUDO_LASER, 0xd58be8u,
 		"Protecci\xf3n: l\xe1ser" },
 	{ EE_MEJORA_COMBUSTIBLE, 0, 206, 44, ICONO_RELOJ, 0xf5dc6bu,
-		"Combustible: segundos de vuelo" }
+		"Combustible: segundos de vuelo" },
+	{ EE_MEJORA_BLINDAJE, 0, 206, 44, ICONO_ESCUDO_CHOQUE, 0x9fc3e6u,
+		"Blindaje: % de cada golpe que no le hace nada" }
 };
 
-/* En un avion, la primera fila deja sitio al combustible: {x, ancho}. */
+/* En un avion, la primera fila deja sitio al combustible, y en un portaaviones, al blindaje:
+ * {x, ancho}. */
 static const int hud_fila_avion[4][2] = { { 0, 60 }, { 63, 49 }, { 115, 44 }, { 162, 41 } };
 
 /* Medida horizontal dentro de la ficha: las casillas se dibujan sobre 250 de ancho y se estiran
@@ -2713,19 +2775,21 @@ static int hud_estira(const hud_geo *geo, int v)
 	return v * hud_max(geo->seleccion.w - 2 * hud_u(geo, 10), hud_u(geo, 250)) / 250;
 }
 
-/* 0 si esa casilla no la tiene una unidad de ese tipo: el combustible es de los aviones. */
+/* 0 si esa casilla no la tiene una unidad de ese tipo: el combustible es de los aviones, y el
+ * blindaje, de los portaaviones. */
 static int hud_zona_mejora(const hud_geo *geo, const ee_sk_match *m, uint32_t tipo, int k,
 		hud_zona *z)
 {
-	int avion = ee_sk_plane_class(m, tipo) >= 0;
-	int x = avion && k < 4 ? hud_fila_avion[k][0] : hud_estadisticas[k].x;
+	int avion = ee_sk_plane_class(m, tipo) >= 0, blindado = ee_sk_plating(m, 0, tipo) > 0.0f;
+	int cinco = avion || blindado, stat = hud_estadisticas[k].stat;
+	int x = cinco && k < 4 ? hud_fila_avion[k][0] : hud_estadisticas[k].x;
 
 	z->x = geo->seleccion.x + hud_u(geo, 10) + hud_estira(geo, x);
 	z->y = geo->seleccion.y + hud_u(geo, HUD_MEJORA_Y + hud_estadisticas[k].fila *
 		(HUD_MEJORA_ALTO + HUD_MEJORA_HUECO));
-	z->w = hud_estira(geo, avion && k < 4 ? hud_fila_avion[k][1] : hud_estadisticas[k].ancho);
+	z->w = hud_estira(geo, cinco && k < 4 ? hud_fila_avion[k][1] : hud_estadisticas[k].ancho);
 	z->h = hud_u(geo, HUD_MEJORA_ALTO);
-	return avion || hud_estadisticas[k].stat != EE_MEJORA_COMBUSTIBLE;
+	return stat == EE_MEJORA_COMBUSTIBLE ? avion : stat != EE_MEJORA_BLINDAJE || blindado;
 }
 
 /* La unidad propia de la que se ven las casillas: la unica seleccionada; o -1. */
@@ -2743,6 +2807,22 @@ static int hud_quien_mejora(const play_game *g)
 		}
 	return cual < 0 || m->entities[cual].building || ee_sk_is_merchant(&m->entities[cual]) ||
 		ee_sk_queue_of(m, cual) || !m->economy ? -1 : cual;
+}
+
+/* La casilla que hay ahi de lo ajeno elegido (ajeno_elegido), que solo se mira; o -1. */
+static int hud_casilla_ajena(const play_game *g, const hud_geo *geo, int mx, int my)
+{
+	const ee_sk_match *m = &g->skirmish;
+	int cual = ajeno_elegido(g), k;
+	hud_zona z;
+
+	if (cual < 0 || !m->economy || !hud_dentro(&geo->seleccion, mx, my))
+		return -1;
+	for (k = 0; k < EE_MEJORA_CUANTAS; k++)
+		if (hud_zona_mejora(geo, m, m->entities[cual].type_id, k, &z) &&
+			(hud_estadisticas[k].fila || !m->entities[cual].building) && hud_dentro(&z, mx, my))
+			return k;
+	return -1;
 }
 
 /* La casilla de hud_estadisticas que hay ahi, y de que unidad; o -1. */
@@ -2775,6 +2855,8 @@ static void texto_estadistica(int stat, float v, char *buf, size_t n)
 {
 	if (stat == EE_MEJORA_ALCANCE)
 		texto_medida(v, buf, n);
+	else if (stat == EE_MEJORA_BLINDAJE)
+		snprintf(buf, n, "%d%%", (int)(v + 0.5f));
 	else
 		snprintf(buf, n, "%d", (int)(stat == EE_MEJORA_VELOCIDAD ? 20.0f * v + 0.5f :
 			stat == EE_MEJORA_VIDA ? v : v + 0.5f));
@@ -2844,30 +2926,34 @@ int hud_pulsa_mejora(play_game *g, int cancela, int mx, int my, int w, int h)
 	return 1;
 }
 
+/* Las de otro jugador, y las de los edificios, que son solo las protecciones, no son botones. */
 static void hud_casillas_mejora(const play_game *g, ee_framebuffer *fb, const hud_geo *geo,
-		uint32_t tipo)
+		int equipo, uint32_t tipo, int edificio)
 {
 	const ee_sk_match *m = &g->skirmish;
-	const ee_mejora *f = ee_sk_upgrades(m, mi_equipo, tipo);
+	int mira = equipo != mi_equipo || edificio;
+	const ee_mejora *f = mira ? NULL : ee_sk_upgrades(m, equipo, tipo);
 	int k, radio = hud_u(geo, 4);
 
 	for (k = 0; k < EE_MEJORA_CUANTAS; k++) {
 		int stat = hud_estadisticas[k].stat, alto = hud_menor(geo), ancho, x;
-		int estado = ee_sk_upgrade_state(m, mi_equipo, tipo, stat), tam, escudo;
-		int apagada = estado == EE_SK_MEJORA_NO_HAY;
+		int estado = mira ? EE_SK_MEJORA_NO_HAY : ee_sk_upgrade_state(m, equipo, tipo, stat);
+		int apagada = estado == EE_SK_MEJORA_NO_HAY, tam, escudo;
 		float base, mas, otro;
 		char valor[24], suma[24];
 		hud_zona z;
 
-		if (!hud_zona_mejora(geo, m, tipo, k, &z))
+		if (!hud_zona_mejora(geo, m, tipo, k, &z) || (edificio && !hud_estadisticas[k].fila))
 			continue;
-		ee_sk_stat(m, mi_equipo, tipo, stat, &base, &mas, &otro);
+		ee_sk_stat(m, equipo, tipo, stat, &base, &mas, &otro);
+		if (mira)
+			apagada = !(base > 0.0f);
 		hud_redondo(fb, z.x, z.y, z.w, z.h, radio, apagada ? HUD_APAGADO :
-			hud_encima(g, &z) && !g->raton_pulsado ? HUD_RELLENO_ALTO : HUD_RELLENO, 255);
+			!mira && hud_encima(g, &z) && !g->raton_pulsado ? HUD_RELLENO_ALTO : HUD_RELLENO, 255);
 		if (f && f->en_marcha == stat + 1)
 			hud_barra(fb, z.x + radio, z.y + z.h - hud_u(geo, 4), z.w - 2 * radio, hud_u(geo, 3),
 				hud_milesimas(EE_MEJORAS_TIEMPO - f->falta, EE_MEJORAS_TIEMPO), 1000, HUD_ACENTO);
-		if (!apagada && (hud_encima(g, &z) || estado == EE_SK_MEJORA_OK))
+		if (!mira && !apagada && (hud_encima(g, &z) || estado == EE_SK_MEJORA_OK))
 			hud_contorno(fb, z.x, z.y, z.w, z.h, radio, 1, hud_encima(g, &z) ? HUD_ACENTO :
 				HUD_PROPIO, hud_encima(g, &z) ? 255 : 110);
 		escudo = stat >= EE_MEJORA_ARMADURA && stat < EE_MEJORA_COMBUSTIBLE;
@@ -3481,6 +3567,10 @@ static void hud_unidad(const play_game *g, ee_framebuffer *fb, const hud_geo *ge
 		!religion_linea_poder(m, sel, linea, sizeof linea) && moral > 0)
 		snprintf(linea, sizeof linea, "Moral %d: +%d %%", moral,
 			(int)(100.0f * EE_SK_MORAL_AGUANTE * (float)moral + 0.5f));
+	if (stats.tiempo_vuelo > 0.0f && ee_avion_b_normal(sel->type_id)) {
+		snprintf(linea, sizeof linea, "Bombas %d/%d   Comb. %d %%", sel->bombas, EE_AVION_B_BOMBAS,
+			hud_milesimas(sel->combustible, stats.tiempo_vuelo) / 10);
+	}
 	if (ee_sk_is_factory_ship(sel) && sel->state != EE_SK_IDLE)
 		snprintf(linea, sizeof linea, "%s", accion);
 	if (carga[0][0]) {
@@ -3500,6 +3590,8 @@ static void hud_unidad(const play_game *g, ee_framebuffer *fb, const hud_geo *ge
 		snprintf(carga[1], sizeof carga[1], "Cura %s/s   Alcance %s", ritmo, radio);
 	} else if (ee_sk_hero_kind(m, sel->type_id)) {
 		maravillas_hace(m, sel->type_id, carga[1], sizeof carga[1]);
+	} else {
+		texto_zona(m, mi_equipo, sel->type_id, carga[1], sizeof carga[1]);
 	}
 	ancho = hud_min(hud_ancho_texto(linea, menor, 0), x + w - medio);
 	hud_texto_corto(fb, x + w - ancho, arriba, menor, 0, moral > 0 ? HUD_ACENTO : HUD_SUAVE, linea,
@@ -3509,14 +3601,14 @@ static void hud_unidad(const play_game *g, ee_framebuffer *fb, const hud_geo *ge
 		letra--;
 	ancho = hud_min(hud_ancho_texto(carga[1], letra, 0), ancho);
 	if (ee_sk_is_carrier(sel)) { /* ahi van las casillas de su hangar */
-		hud_casillas_mejora(g, fb, geo, sel->type_id);
+		hud_casillas_mejora(g, fb, geo, mi_equipo, sel->type_id, 0);
 		return;
 	}
 	hud_texto_corto(fb, x + w - ancho, abajo + menor - letra, letra, 0, carga[0][0] ? HUD_TENUE : HUD_VERDE,
 		carga[1], ancho + 1);
 	hud_texto_corto(fb, x, abajo, menor, 0, sel->state == EE_SK_IDLE ? HUD_TENUE : HUD_TEXTO,
 		izquierda, w - (carga[1][0] ? ancho + hueco : 0));
-	hud_casillas_mejora(g, fb, geo, sel->type_id);
+	hud_casillas_mejora(g, fb, geo, mi_equipo, sel->type_id, 0);
 }
 
 /* Lo que lleva un mercante. */
@@ -3613,6 +3705,53 @@ static void hud_panel_fuente(const play_game *g, ee_framebuffer *fb, const hud_g
 		"Ciudadano y clic derecho aqu\xed", w);
 }
 
+static const char *hud_que_es(const ee_sk_match *m, uint32_t tipo);
+
+/* Lo que se ve de una unidad o un edificio de otro jugador: de quien es, su vida y sus
+ * estadisticas, con sus mejoras. Lo que hace, encarga o lleva dentro no se cuenta. */
+static void hud_panel_ajeno(const play_game *g, ee_framebuffer *fb, const hud_geo *geo, int cual)
+{
+	const ee_sk_match *m = &g->skirmish;
+	const ee_sk_entity *e = &m->entities[cual];
+	const hud_zona *z = &geo->seleccion;
+	int margen = hud_u(geo, 10), x = z->x + margen, w = z->w - 2 * margen, retrato = hud_u(geo, 38);
+	int tx = x + retrato + hud_u(geo, 9), menor = hud_menor(geo), r = hud_u(geo, 7), ancho, medio;
+	uint32_t color = color_de_equipo(g, e->team);
+	const char *que = hud_que_es(m, e->type_id);
+	char dueno[64], linea[160];
+	ee_sk_stats stats;
+
+	hud_redondo(fb, x, z->y + margen, retrato, retrato, r, color, 60);
+	if (!hud_miniatura(g, fb, e->type_id, x, z->y + margen, retrato, retrato, r, 0))
+		hud_icono(fb, x + r, z->y + margen + r, retrato - 2 * r,
+			hud_icono_objeto(e->type_id, e->building), color);
+	hud_contorno(fb, x, z->y + margen, retrato, retrato, r, hud_max(hud_u(geo, 2), 1), color, 255);
+	hud_texto_corto(fb, tx, z->y + hud_u(geo, 11), hud_titulo(geo), 1, HUD_TEXTO,
+		hud_nombre_objeto(m, e->type_id), x + w - tx);
+	hud_barra(fb, tx, z->y + hud_u(geo, 28), x + w - tx, hud_max(hud_u(geo, 6), 4),
+		hud_milesimas(e->hp, e->max_hp), 1000, hud_color_vida(e->hp, e->max_hp));
+	snprintf(linea, sizeof linea, "%d / %d", hud_max((int)e->hp, 1), (int)e->max_hp);
+	medio = hud_texto(fb, tx, z->y + hud_u(geo, 39), menor, 0, HUD_SUAVE, linea) + hud_u(geo, 8);
+	ancho = hud_min(hud_ancho_texto(que, menor, 0), x + w - medio);
+	if (ancho > 0 && strcmp(que, hud_nombre_objeto(m, e->type_id)))
+		hud_texto_corto(fb, x + w - ancho, z->y + hud_u(geo, 39), menor, 0, HUD_TENUE, que, ancho + 1);
+	nombre_de_jugador(g, e->team, dueno, sizeof dueno);
+	snprintf(linea, sizeof linea, "%s: %s", ee_sk_enemigos(m, mi_equipo, e->team) ? "Enemigo" :
+		ee_sk_aliados(m, mi_equipo, e->team) ? "Aliado" : "Neutral", dueno);
+	hud_texto_corto(fb, x, z->y + hud_u(geo, 53), menor, 1, color, linea, w);
+	if (e->building) {
+		ee_sk_stats_team(m, e->team, e->type_id, 1, &stats);
+		if (e->under_construction)
+			snprintf(linea, sizeof linea, "En obras: %d %%",
+				hud_milesimas(e->build_total - e->build_left, e->build_total) / 10);
+		else
+			texto_armas(m, e->team, e->type_id, &stats, linea, sizeof linea);
+		hud_texto_corto(fb, x, z->y + hud_u(geo, 71), menor, 0, HUD_SUAVE, linea, w);
+	}
+	if (m->economy)
+		hud_casillas_mejora(g, fb, geo, e->team, e->type_id, e->building);
+}
+
 static void hud_panel_seleccion(const play_game *g, ee_framebuffer *fb, const hud_geo *geo)
 {
 	const ee_sk_match *m = &g->skirmish;
@@ -3636,6 +3775,10 @@ static void hud_panel_seleccion(const play_game *g, ee_framebuffer *fb, const hu
 		}
 	if (n > 1) {
 		hud_seleccion_varias(g, fb, geo, n);
+		return;
+	}
+	if (!sel && ajeno_elegido(g) >= 0) {
+		hud_panel_ajeno(g, fb, geo, ajeno_elegido(g));
 		return;
 	}
 	if (!sel && recurso_elegido(g) >= 0) {
@@ -3670,7 +3813,7 @@ static void hud_panel_seleccion(const play_game *g, ee_framebuffer *fb, const hu
 		hud_icono_objeto(sel->type_id, sel->building), 0xbcdcffu);
 	tx = x + retrato + hud_u(geo, 9);
 	hud_texto_corto(fb, tx, z->y + hud_u(geo, 11), hud_titulo(geo), 1, HUD_TEXTO,
-		hud_nombre_objeto(m, sel->type_id), x + w - tx - (zona_actitud(g, geo, &boton) ?
+		campana_nombre(g, sel->team, sel->type_id), x + w - tx - (zona_actitud(g, geo, &boton) ?
 		boton.w + hud_u(geo, 4) : 0));
 	hud_casilla_actitud(g, fb, geo);
 	hud_barra(fb, tx, z->y + hud_u(geo, 28), x + w - tx, hud_max(hud_u(geo, 6), 4),
@@ -3741,7 +3884,7 @@ static void hud_panel_seleccion(const play_game *g, ee_framebuffer *fb, const hu
 			maravillas_hace(m, sel->type_id, linea, sizeof linea);
 			hud_texto_corto(fb, x, z->y + hud_u(geo, 62), menor, 0, HUD_VERDE, linea, w);
 			if (stats.golpe > 0.0f) {
-				texto_armas(m, sel->type_id, &stats, linea, sizeof linea);
+				texto_armas(m, mi_equipo, sel->type_id, &stats, linea, sizeof linea);
 				hud_texto_corto(fb, x, z->y + hud_u(geo, 62), menor, 0, HUD_SUAVE, linea, w);
 			}
 		} else {
@@ -3757,7 +3900,7 @@ static void hud_panel_seleccion(const play_game *g, ee_framebuffer *fb, const hu
 			hud_texto_corto(fb, x, z->y + hud_u(geo, 78), menor, 0, HUD_SUAVE, linea, w);
 		}
 		if (!cola) {
-			texto_cura(m, sel->type_id, linea, sizeof linea);
+			texto_cura(m, mi_equipo, sel->type_id, linea, sizeof linea);
 			hud_texto_corto(fb, x, z->y + hud_u(geo, 78), menor, 0, HUD_VERDE, linea, w);
 		}
 		dentro = sel->dentro + ee_sk_populate_room(m, (int)(sel - m->entities));
@@ -3834,7 +3977,7 @@ static void hud_tecla_casilla(const play_game *g, int casilla, char tecla[4])
 		tecla[0] = hud_tecla_edificio[k];
 }
 
-static int hud_encima(const play_game *g, const hud_zona *z)
+int hud_encima(const play_game *g, const hud_zona *z)
 {
 	return g->raton_dentro && !g->arrastra_minimapa &&
 		g->recuadro != EE_PLAY_RECUADRO_ABIERTO && hud_dentro(z, g->raton_x, g->raton_y);
@@ -4041,7 +4184,7 @@ static int hud_coste(ee_framebuffer *fb, const hud_geo *geo, int x, int y, int a
 	return x;
 }
 
-#define HUD_AYUDA_LINEAS 5
+#define HUD_AYUDA_LINEAS 6
 
 typedef struct {
 	char titulo[96], tecla[4];
@@ -4061,6 +4204,22 @@ static void ayuda_linea(hud_ayuda *a, uint32_t color, const char *texto)
 		return;
 	snprintf(a->linea[a->n], sizeof a->linea[0], "%s", texto);
 	a->color[a->n++] = color;
+}
+
+static void ayuda_zona(const ee_sk_match *m, int equipo, uint32_t id, hud_ayuda *a)
+{
+	ee_sk_zona zona;
+	char entero[16], borde[16], texto[128];
+
+	if (!ee_sk_area(m, equipo, id, &zona) || zona.borde < 0.25f)
+		return;
+	texto_medida(zona.entero, entero, sizeof entero);
+	texto_medida(zona.borde, borde, sizeof borde);
+	if (zona.borde > zona.entero)
+		snprintf(texto, sizeof texto, "Daño en zona: entero hasta %s y menos hasta %s", entero, borde);
+	else
+		snprintf(texto, sizeof texto, "Daño en zona: entero hasta %s", entero);
+	ayuda_linea(a, HUD_ACENTO, texto);
 }
 
 /* Los grupos a los que se puede atacar, en el orden en que salen. */
@@ -4130,7 +4289,7 @@ static void texto_ventajas(const ee_sk_match *m, uint32_t tipo, char *buena, cha
 
 		memset(&blanco, 0, sizeof blanco);
 		blanco.family = familias[i].familia;
-		por[i] = ee_economy_multiplier(m->economy, a, &blanco);
+		por[i] = ee_sk_attack_factor(m->economy, a, &blanco);
 	}
 	donde[0] = buena;
 	donde[1] = floja;
@@ -4198,7 +4357,7 @@ static void ayuda_entidad(const play_game *g, int i, hud_ayuda *a)
 	int alcance, n;
 
 	a->en_el_mundo = 1;
-	snprintf(a->titulo, sizeof a->titulo, "%s", hud_nombre_objeto(m, e->type_id));
+	snprintf(a->titulo, sizeof a->titulo, "%s", campana_nombre(g, e->team, e->type_id));
 	n = snprintf(texto, sizeof texto, "%s%s%s", que, que[0] ? ", " : "", e->team == mi_equipo ? "tuya" :
 		ee_sk_enemigos(m, mi_equipo, e->team) ? "enemiga" : ee_sk_aliados(m, mi_equipo, e->team) ? "aliada" :
 		"neutral");
@@ -4220,9 +4379,35 @@ static void ayuda_entidad(const play_game *g, int i, hud_ayuda *a)
 		snprintf(texto + n, sizeof texto - (size_t)n, "   Ataque %d   Alcance %d,%d",
 			(int)stats.golpe, alcance / 10, alcance % 10);
 	ayuda_linea(a, HUD_SUAVE, texto);
-	texto_cura(m, e->type_id, texto, sizeof texto);
+	ayuda_zona(m, e->team, e->type_id, a);
+	texto_cura(m, e->team, e->type_id, texto, sizeof texto);
 	ayuda_linea(a, HUD_VERDE, texto);
 	ayuda_unidad(m, e->type_id, a);
+}
+
+/* Los que estan en ese recurso ahora, tambien si van o vuelven del deposito: ciudadanos en
+ * `gente` y pesqueros en `barcos`. */
+void hud_recogen(const play_game *g, int recurso, int *gente, int *barcos)
+{
+	const ee_sk_match *m = &g->skirmish;
+	size_t i;
+
+	*gente = *barcos = 0;
+	for (i = 0; i < m->n_entities; i++) {
+		const ee_sk_entity *e = &m->entities[i];
+		uint32_t cual;
+
+		if (!e->alive || e->team != mi_equipo || e->state != EE_SK_GATHER)
+			continue;
+		if (e->de_vuelta && e->carga > 0.0f)
+			cual = e->carga_tipo;
+		else if (e->source >= 0 && (size_t)e->source < m->n_sources)
+			cual = m->sources[e->source].resource_type;
+		else
+			continue;
+		if (cual == (uint32_t)recurso)
+			++*(ee_sk_is_vessel(m, e) ? barcos : gente);
+	}
 }
 
 /* Lo que hay que dejar quieto el raton sobre una unidad para que salga su ficha. */
@@ -4342,7 +4527,8 @@ static void ayuda_casilla(const play_game *g, int casilla, hud_ayuda *a)
 				snprintf(texto + n, sizeof texto - (size_t)n,
 					"   Va en el espacio, pegada a tierra");
 			ayuda_linea(a, HUD_SUAVE, texto);
-			texto_cura(m, id, texto, sizeof texto);
+			ayuda_zona(m, mi_equipo, id, a);
+			texto_cura(m, mi_equipo, id, texto, sizeof texto);
 			ayuda_linea(a, HUD_VERDE, texto);
 			maravillas_hace(m, id, texto, sizeof texto);
 			ayuda_linea(a, HUD_VERDE, texto);
@@ -4378,6 +4564,8 @@ static void ayuda_mejora(const ee_sk_match *m, uint32_t tipo, int k, hud_ayuda *
 	snprintf(a->titulo, sizeof a->titulo, "%s", hud_estadisticas[k].nombre);
 	if (stat == EE_MEJORA_ATAQUE && o && o->attack > 0.0f && o->damage_type < EE_ARMOURS)
 		snprintf(a->titulo, sizeof a->titulo, "Ataque (%s)", golpe[o->damage_type]);
+	if (stat == EE_MEJORA_ATAQUE)
+		ayuda_zona(m, mi_equipo, tipo, a);
 	ee_sk_stat(m, mi_equipo, tipo, stat, &base, &mas, &otro);
 	texto_estadistica(stat, base + mas, ahora, sizeof ahora);
 	if (estado == EE_SK_MEJORA_NO_HAY) {
@@ -4465,7 +4653,8 @@ static void ayuda_arma(const play_game *g, const hud_geo *geo, int cual, hud_ayu
 		memcpy(a->coste, q->coste, sizeof a->coste);
 		a->tiempo = q->tiempo;
 	}
-	snprintf(texto, sizeof texto, "Ataque %.0f por segundo", q->ataque);
+	snprintf(texto, sizeof texto, "Ataque %.0f por segundo, alcance %.0f", q->ataque,
+		q->alcance / EE_SK_CELDA_JUEGO);
 	ayuda_linea(a, HUD_SUAVE, texto);
 	ayuda_linea(a, HUD_SUAVE, "Dispara sola, tambi\xe9n en marcha. Solo para este barco");
 	if (arma == EE_SK_ARMA_TORPEDOS)
@@ -4484,12 +4673,24 @@ static int ayuda_bajo_raton(const play_game *g, const hud_geo *geo, int w, int h
 		hud_zona *z)
 {
 	const ee_sk_match *m = &g->skirmish;
-	int casilla, k;
+	int casilla, k, gente, barcos;
 
 	memset(a, 0, sizeof *a);
 	if (!g->raton_dentro || g->arrastra_minimapa || g->recuadro == EE_PLAY_RECUADRO_ABIERTO ||
 		(g->modo_investigacion && hud_dentro(&geo->investigacion, g->raton_x, g->raton_y)))
 		return 0;
+	k = ejercito_pieza(g, g->raton_x, g->raton_y, w, h, &casilla);
+	if (k != EJ_NADA) {
+		const char *titulo, *linea[EJ_LINEAS];
+		int i, n = ejercito_ayuda(k, casilla, &titulo, linea);
+
+		if (!n)
+			return 0;
+		snprintf(a->titulo, sizeof a->titulo, "%s", titulo);
+		for (i = 0; i < n; i++)
+			ayuda_linea(a, i ? HUD_TENUE : HUD_SUAVE, linea[i]);
+		return ejercito_zona(g, k, casilla, w, h, z);
+	}
 	k = hud_dentro(&geo->boton_hangar, g->raton_x, g->raton_y);
 	if (k || hud_dentro(&geo->boton_armas, g->raton_x, g->raton_y)) {
 		snprintf(a->titulo, sizeof a->titulo, "%s", k ? "Hangar" : "Armas del barco");
@@ -4573,6 +4774,29 @@ static int ayuda_bajo_raton(const play_game *g, const hud_geo *geo, int w, int h
 		(void)hud_zona_mejora(geo, m, m->entities[casilla].type_id, k, z);
 		return 1;
 	}
+	k = hud_casilla_ajena(g, geo, g->raton_x, g->raton_y);
+	if (k >= 0) {
+		const ee_sk_entity *e = &m->entities[ajeno_elegido(g)];
+		float base, mas, otro;
+		char valor[24], texto[96];
+
+		snprintf(a->titulo, sizeof a->titulo, "%s", hud_estadisticas[k].nombre);
+		ee_sk_stat(m, e->team, e->type_id, hud_estadisticas[k].stat, &base, &mas, &otro);
+		if (base > 0.0f)
+			texto_estadistica(hud_estadisticas[k].stat, base + mas, valor, sizeof valor);
+		else
+			snprintf(valor, sizeof valor, "No tiene");
+		ayuda_linea(a, HUD_TEXTO, valor);
+		if (mas > 0.0f) {
+			char suma[24];
+
+			texto_suma(hud_estadisticas[k].stat, base, mas, suma, sizeof suma);
+			snprintf(texto, sizeof texto, "Con%s de sus mejoras", suma);
+			ayuda_linea(a, HUD_VERDE, suma[0] ? texto : "");
+		}
+		(void)hud_zona_mejora(geo, m, e->type_id, k, z);
+		return 1;
+	}
 	if (zona_actitud(g, geo, z) && hud_dentro(z, g->raton_x, g->raton_y)) {
 		ayuda_actitud(g, a);
 		return 1;
@@ -4618,6 +4842,13 @@ static int ayuda_bajo_raton(const play_game *g, const hud_geo *geo, int w, int h
 	} else {
 		snprintf(a->titulo, sizeof a->titulo, "%s", hud_recurso[EE_RESOURCE_FOOD + k]);
 		a->titulo[0] = (char)(a->titulo[0] - 'a' + 'A');
+		hud_recogen(g, EE_RESOURCE_FOOD + k, &gente, &barcos);
+		snprintf(a->linea[0], sizeof a->linea[0], "Ciudadanos: %d", gente);
+		a->color[a->n++] = gente ? HUD_TEXTO : HUD_TENUE;
+		if (k == 0) {
+			snprintf(a->linea[1], sizeof a->linea[1], "Barcos de pesca: %d", barcos);
+			a->color[a->n++] = barcos ? HUD_TEXTO : HUD_TENUE;
+		}
 	}
 	return 1;
 }
@@ -4678,6 +4909,15 @@ int hud_ficha(const play_game *g, int w, int h, hud_zona *f)
 		hud_zona_ficha(&geo, &a, &z, w, h, f);
 }
 
+/* La ficha de la barra de recursos sale con dejar el raton quieto, sin Alt. */
+int hud_ficha_sin_alt(const play_game *g, int w, int h)
+{
+	hud_geo geo;
+
+	return fichas_modo() != FICHAS_NUNCA && g->reloj_ms - g->raton_ms >= HUD_ESPERA_FICHA &&
+		hud_geometria(g, w, h, &geo) && hud_dentro(&geo.recursos, g->raton_x, g->raton_y);
+}
+
 static void hud_ficha_ayuda(const play_game *g, ee_framebuffer *fb, const hud_geo *geo)
 {
 	int cuerpo = hud_cuerpo(geo), menor = hud_menor(geo), margen = hud_u(geo, 10), x, y, i;
@@ -4685,7 +4925,7 @@ static void hud_ficha_ayuda(const play_game *g, ee_framebuffer *fb, const hud_ge
 	hud_zona z, f;
 	char linea[32];
 
-	if (!fichas_visibles(g) || !ayuda_bajo_raton(g, geo, fb->width, fb->height, &a, &z) ||
+	if ((!fichas_visibles(g) && !hud_ficha_sin_alt(g, fb->width, fb->height)) || !ayuda_bajo_raton(g, geo, fb->width, fb->height, &a, &z) ||
 		!hud_zona_ficha(geo, &a, &z, fb->width, fb->height, &f))
 		return;
 	hud_redondo(fb, f.x, f.y, f.w, f.h, hud_u(geo, 8), HUD_FONDO, 244);
@@ -5191,6 +5431,7 @@ void hud_escaramuza(const play_game *g, ee_framebuffer *fb)
 	if (!resultado_local(g))
 		hud_reloj_maravillas(g, fb, &geo);
 	hud_panel_investigacion(g, fb, &geo);
+	ejercito_pinta(g, fb);
 	hud_aviso(g, fb, &geo);
 	if (resultado_local(g) && !g->con_menu) /* el menu tiene su pantalla de fin */
 		hud_resultado(g, fb, &geo);

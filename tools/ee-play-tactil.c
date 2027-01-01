@@ -230,7 +230,7 @@ static void quita(play_menu *mn, int w, int h)
 	}
 	for (i = 0; i < g->skirmish.n_entities; i++)
 		g->skirmish.entities[i].selected = 0;
-	g->recurso_en = -1;
+	g->recurso_en = g->ajeno_en = -1;
 	g->tarjeta_pagina = 0;
 }
 

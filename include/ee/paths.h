@@ -23,6 +23,7 @@ extern "C" {
 enum {
 	EE_PASO_FUERA = 0, /* fuera del mapa: ningun camino pasa, pero no corta una recta */
 	EE_PASO_CERRADO,   /* no pasa nadie */
+	EE_PASO_RISCO,     /* tampoco, pero es del terreno; los que se pisan van detras */
 	EE_PASO_TIERRA,
 	EE_PASO_AGUA,
 	EE_PASO_ESPACIO,

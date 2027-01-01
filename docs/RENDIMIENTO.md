@@ -68,6 +68,10 @@ vez, 60, que es el tope. Con 4 hilos, de 39 a 47.
 - **Niebla**: por bandas entre los hilos y de cuatro en cuatro píxeles con SSE2. Donde las cuatro celdas se ven, no se toca nada.
 - **Panel**: las cajas se mezclan por filas con SSE2, y el terreno y los recursos del minimapa se pintan una vez y se guardan hasta que cambia el
   mapa, el tamaño o se agota una fuente.
+- **Recursos por zonas**: la partida (`src/fuentes.c`) y el dibujo (`tools/ee-play-zonas.c`) solo miran los árboles de alrededor o los que pueden
+  verse. En un mapa de 1024 con ocho jugadores y 72.000 árboles, el paso de partida baja de 4,7 a 0,55 ms. Con 460.000 árboles (1280) son 0,6 ms de paso y
+  15 de dibujo por software; con 1,2 millones (3840), 4 y 11.
+- Con más de 60.000 fuentes, el minimapa mira cada 64 fotogramas si se ha agotado alguna.
 - **Mostrar aparte**: mientras el hilo principal manda una imagen a la ventana, otro avanza la partida y dibuja la siguiente. Solo si
   dibujar y mostrar no caben en 16 ms; si caben, cada imagen se muestra en cuanto está hecha y el ratón responde antes.
 

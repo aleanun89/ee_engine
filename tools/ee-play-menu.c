@@ -4,6 +4,7 @@
  * el foco del teclado. No usa SDL, asi que tambien va en las pruebas sin ventana.
  * Los textos van en latin-1, como los del HUD. */
 #define _POSIX_C_SOURCE 200809L
+#include "ee-play-ejercito.h"
 #include "ee-play-menu.h"
 #include "ee-play-gpu.h"
 #include "ee-play-niebla.h"
@@ -13,6 +14,8 @@
 #include "ee-play-maravillas.h"
 #include "ee-play-partidas.h"
 #include "ee-play-civs.h"
+#include "ee-play-campana.h"
+#include "ee-play-misiones.h"
 #include "ee-play-diplomacia.h"
 #include "ee/economy.h"
 #include "ee/ee.h"
@@ -116,6 +119,11 @@ int menu_hay_generador(void)
 static const char *nombre_generador(int id, int i)
 {
 #ifdef MENU_CON_GENERADOR
+	/* el generador da los nombres sin acentos */
+	if (id == MENU_ID_FORMA && i == EE_MAPGEN_RIOS)
+		return "R\xedos";
+	if (id == MENU_ID_FORMA && i == EE_MAPGEN_ARCHIPIELAGO)
+		return "Archipi\xe9lago";
 	return id == MENU_ID_TAMANO_MAPA ? ee_mapgen_nombre_tamano(i) :
 		(id == MENU_ID_BIOMA ? ee_mapgen_nombre_bioma(i) : ee_mapgen_nombre_forma(i));
 #else
@@ -195,6 +203,7 @@ static int genera_mapa(const menu_eleccion *e, ee_scn *salida)
 	config.tamano = e->tamano;
 	config.bioma = e->bioma;
 	config.forma = e->forma;
+	config.antiguo = e->antiguo;
 	config.jugadores = e->jugadores;
 	memcpy(config.bando, e->bando, sizeof config.bando);
 	return ee_mapgen_crea(&config, salida);
@@ -525,6 +534,7 @@ void menu_prepara(play_menu *mn, play_game *g)
 	copia_tipos(mn->eleccion.tipo, g->tipo);
 	mn->eleccion.ritmo = MENU_RITMO_NORMAL;
 	mn->eleccion.semilla = 1;
+	mn->eleccion.dificultad = 1;
 	if (cuantos_generador(MENU_ID_TAMANO_MAPA) > MENU_TAMANO_NORMAL)
 		mn->eleccion.tamano = MENU_TAMANO_NORMAL;
 }
@@ -595,6 +605,8 @@ void menu_quita_partida(play_menu *mn)
 		cierra_partida(mn->g);
 	*mn->g = mn->plantilla;
 	mn->hay_partida = 0;
+	if (!mn->red.r) /* lo hablado en la sala sigue en la partida */
+		red_olvida_charla(mn);
 	memset(mn->huellas, 0, sizeof mn->huellas);
 }
 
@@ -607,6 +619,7 @@ void menu_cierra(play_menu *mn)
 	red_busca(mn, 0);
 	partidas_libera(mn);
 	civs_cierra();
+	misiones_cierra(mn);
 	libera_previa(mn);
 	for (i = 0; i < mn->n_mapas; i++) {
 		free(mn->mapas[i].archivo);
@@ -775,6 +788,7 @@ int menu_cabecera_elegida(const play_menu *mn, ee_guardado_cabecera *c)
 		c->aleatorio.tamano = e->tamano;
 		c->aleatorio.bioma = e->bioma;
 		c->aleatorio.forma = e->forma;
+		c->aleatorio.antiguo = e->antiguo;
 		c->aleatorio.jugadores = c->jugadores;
 	} else {
 		mapa = &mn->mapas[e->mapa];
@@ -828,6 +842,7 @@ int menu_elige_guardada(play_menu *mn, const ee_guardado_cabecera *c)
 		nueva.tamano = c->aleatorio.tamano;
 		nueva.bioma = c->aleatorio.bioma;
 		nueva.forma = c->aleatorio.forma;
+		nueva.antiguo = c->aleatorio.antiguo;
 		nueva.jugadores = c->jugadores > 2 ? c->jugadores : 2;
 		memcpy(nueva.bando, c->bando, sizeof nueva.bando);
 	} else {
@@ -842,6 +857,17 @@ int menu_elige_guardada(play_menu *mn, const ee_guardado_cabecera *c)
 		nueva.bandos_a_mano = con_bandos_a_mano(c);
 		if (nueva.bandos_a_mano)
 			memcpy(nueva.bando, c->bando, sizeof nueva.bando);
+	}
+	nueva.con_guion = c->campana;
+	if (c->campana) {
+		(void)misiones_abre(mn);
+		if (nueva.aleatorio || misiones_busca(mn, nueva.mapa, &nueva.campana, &nueva.mision) != 0)
+			return -1;
+		nueva.dificultad = c->dificultad;
+		/* lo demas lo pone el escenario: queda como estaba para la siguiente escaramuza */
+		mn->eleccion = nueva;
+		cambia_mapa(mn);
+		return 0;
 	}
 	copia_tipos(nueva.tipo, c->tipo);
 	nueva.epocas_mapa = c->epoca_partida == EE_ESCENARIO_EPOCA;
@@ -906,6 +932,8 @@ static void va_a(play_menu *mn, int pantalla, int foco)
 {
 	play_game *g = mn->g;
 
+	if (mn->pantalla == MENU_MISION && pantalla != MENU_MISION)
+		misiones_calla(mn);
 	mn->pantalla = pantalla;
 	mn->foco = foco;
 	mn->raton_control = MENU_ID_NINGUNO;
@@ -923,6 +951,11 @@ static void va_a(play_menu *mn, int pantalla, int foco)
 static void va_a_inicio(play_menu *mn)
 {
 	menu_quita_partida(mn);
+	if (mn->eleccion.antiguo) {
+		/* era de la partida cargada: las nuevas, con el reparto de ahora */
+		mn->eleccion.antiguo = 0;
+		cambia_mapa(mn);
+	}
 	va_a(mn, MENU_INICIO, MENU_ID_ESCARAMUZA);
 }
 
@@ -936,6 +969,7 @@ static void reinicia_partida(play_menu *mn)
 	g->modo_poblar = 0;
 	g->modo_marcha = 0;
 	g->modo_investigacion = 0;
+	ejercito_cierra(g);
 	g->investigacion_pagina = g->investigacion_grupo = 0;
 	g->aviso[0] = '\0';
 	g->aviso_ms = 0;
@@ -943,6 +977,46 @@ static void reinicia_partida(play_menu *mn)
 	g->width = mn->ancho;
 	g->height = mn->alto;
 	camara_inicial(g);
+	va_a(mn, MENU_JUEGO, MENU_ID_NINGUNO);
+}
+
+/* La partida que se va a abrir es la mision elegida. */
+static void pon_mision(const play_menu *mn, play_game *g)
+{
+	g->mision = mn->eleccion.mision + 1;
+	g->dificultad = mn->eleccion.dificultad;
+	g->mision_archivo = mn->mapas[mn->eleccion.mapa].archivo;
+}
+
+/* Abre la mision elegida; lo que no dice su escenario va como al arrancar. */
+static void empieza_mision(play_menu *mn)
+{
+	const menu_juego *juego = &mn->juegos[menu_juego_elegido(mn)];
+	play_game *g = mn->g;
+	ee_scn escenario;
+	char error[512] = "";
+	int rc;
+
+	menu_quita_partida(mn);
+	g->assets_path = juego->datos;
+	if (!juego->base && mn->juegos[0].base)
+		g->also_path = mn->juegos[0].datos;
+	pon_mision(mn, g);
+	g->width = mn->ancho;
+	g->height = mn->alto;
+	rc = menu_abre_elegido(mn, &escenario, error, sizeof error);
+	if (rc == 0) {
+		rc = carga_partida(g, &escenario, menu_nombre_elegido(mn), error, sizeof error);
+		mn->hay_partida = 1;
+	}
+	if (rc != 0) {
+		ee_warn("%s", error);
+		menu_quita_partida(mn);
+		va_a(mn, MENU_CAMPANAS, MENU_ID_MISIONES);
+		snprintf(mn->error, sizeof mn->error, "No se ha podido abrir esta misi\xf3n");
+		return;
+	}
+	mn->auto_hora = PARTIDAS_CADA;
 	va_a(mn, MENU_JUEGO, MENU_ID_NINGUNO);
 }
 
@@ -972,6 +1046,8 @@ int menu_monta_partida(play_menu *mn, ee_scn *escenario, const ee_guardado_cabec
 		g->bando[0] = 0;
 	memcpy(g->tipo, c->tipo, sizeof g->tipo);
 	g->giro = c->aleatorio.semilla;
+	if (c->campana)
+		pon_mision(mn, g);
 	niebla_elige(c->exploracion);
 	if (mn->red.cargando)
 		red_pon_partida(mn, g);
@@ -991,6 +1067,10 @@ static void empieza_partida(play_menu *mn)
 	char error[512] = "";
 	int rc;
 
+	if (e->con_guion) {
+		empieza_mision(mn);
+		return;
+	}
 	menu_quita_partida(mn);
 	if (!e->aleatorio)
 		menu_lee_previa(mn); /* dice cuantos juegan */
@@ -1385,6 +1465,18 @@ static void cambia_uno(play_menu *mn, int id, int paso)
 
 static void cambia_valor(play_menu *mn, int id, int paso)
 {
+	if (id == MENU_ID_CAMPANA) {
+		sonido_clic();
+		if (misiones_campanas(mn))
+			misiones_elige_campana(mn, gira(mn->eleccion.campana, paso, misiones_campanas(mn)));
+		mn->primera_mision = 0;
+		return;
+	}
+	if (id == MENU_ID_DIFICULTAD) {
+		sonido_clic();
+		mn->eleccion.dificultad = gira(mn->eleccion.dificultad, paso, MISIONES_DIFICULTADES);
+		return;
+	}
 	int jugadores = mn->eleccion.jugadores;
 
 	cambia_uno(mn, id, paso);
@@ -1445,6 +1537,7 @@ static int activa_red(play_menu *mn, int id)
 	}
 	switch (id) {
 	case MENU_ID_MULTI:
+		mn->eleccion.con_guion = 0;
 		mn->red.por_que[0] = '\0';
 		mn->red.relay_puesto = 0;
 		red_busca(mn, 1);
@@ -1545,6 +1638,34 @@ static int activa_red(play_menu *mn, int id)
 	}
 }
 
+/* Las campanas, con la mision elegida o la primera sin superar. */
+static void abre_campanas(play_menu *mn)
+{
+	int antes = mn->pantalla;
+
+	menu_quita_partida(mn);
+	if (!misiones_abre(mn))
+		return;
+	mn->eleccion.con_guion = 1;
+	if (antes == MENU_INICIO)
+		misiones_elige_campana(mn, menu_min(mn->eleccion.campana, misiones_campanas(mn) - 1));
+	else
+		misiones_elige(mn, mn->eleccion.campana, mn->eleccion.mision);
+	va_a(mn, MENU_CAMPANAS, MENU_ID_MISIONES);
+}
+
+/* Su historia y sus instrucciones, con su voz, antes de empezarla. */
+static void abre_mision(play_menu *mn)
+{
+	menu_quita_partida(mn);
+	if (misiones_presenta(mn, 1) != 0) {
+		va_a(mn, MENU_CAMPANAS, MENU_ID_MISIONES);
+		snprintf(mn->error, sizeof mn->error, "No se puede leer esta misi\xf3n");
+		return;
+	}
+	va_a(mn, MENU_MISION, MENU_ID_EMPEZAR);
+}
+
 static void activa(play_menu *mn, int id)
 {
 	const menu_guardada *p;
@@ -1565,7 +1686,29 @@ static void activa(play_menu *mn, int id)
 		return;
 	}
 	switch (id) {
+	case MENU_ID_CAMPANAS:
+		abre_campanas(mn);
+		break;
+	case MENU_ID_MISIONES:
+	case MENU_ID_MISION:
+		if (mn->previa_estado >= 0)
+			abre_mision(mn);
+		break;
+	case MENU_ID_SIGUIENTE:
+		if (misiones_siguiente(mn) == 0)
+			abre_mision(mn);
+		else
+			abre_campanas(mn);
+		break;
+	case MENU_ID_ESCUCHA:
+		misiones_voz(mn);
+		break;
+	case MENU_ID_OBJETIVOS:
+		va_a(mn, MENU_JUEGO, MENU_ID_NINGUNO);
+		campana_abre_objetivos(mn->g);
+		break;
 	case MENU_ID_ESCARAMUZA:
+		mn->eleccion.con_guion = 0;
 		va_a(mn, MENU_PARTIDA, mn->eleccion.aleatorio ? MENU_ID_TAMANO_MAPA : MENU_ID_LISTA);
 		break;
 	case MENU_ID_CIVS:
@@ -1590,7 +1733,11 @@ static void activa(play_menu *mn, int id)
 			mn->salir = 1;
 		break;
 	case MENU_ID_VOLVER:
-		if (mn->pantalla == MENU_OPCIONES)
+		if (mn->pantalla == MENU_CAMPANAS)
+			va_a(mn, MENU_INICIO, MENU_ID_CAMPANAS);
+		else if (mn->pantalla == MENU_MISION)
+			abre_campanas(mn);
+		else if (mn->pantalla == MENU_OPCIONES)
 			va_a(mn, mn->opciones_desde, MENU_ID_OPCIONES);
 		else if (mn->pantalla == MENU_JUGADORES)
 			va_a(mn, MENU_PARTIDA, MENU_ID_JUGADORES);
@@ -1606,7 +1753,7 @@ static void activa(play_menu *mn, int id)
 		break;
 	case MENU_ID_LISTA:
 	case MENU_ID_EMPEZAR:
-		if (mn->previa_estado < 0 || !hay_enemigo(&mn->eleccion))
+		if (mn->previa_estado < 0 || (mn->pantalla != MENU_MISION && !hay_enemigo(&mn->eleccion)))
 			break;
 		mn->error[0] = '\0';
 		mn->carga_espera = 0;
@@ -1827,6 +1974,8 @@ static void pon_valor(const play_menu *mn, menu_control *c)
 		sonido_texto_volumen(SONIDO_MUSICA, c->valor, sizeof c->valor);
 		return;
 	case MENU_ID_DIBUJO: t = dibujo_texto(); break;
+	case MENU_ID_CAMPANA: t = misiones_nombre_campana(mn, e->campana); break;
+	case MENU_ID_DIFICULTAD: t = misiones_dificultad(e->dificultad); break;
 	case MENU_ID_BORDES: {
 		static const char *const texto[BORDES_MODOS] = { "Nada", "Lento", "Normal", "R\xe1pido" };
 
@@ -1855,6 +2004,21 @@ static void pon_valor(const play_menu *mn, menu_control *c)
 #define FIN_FILA 21
 
 /* Cuadro centrado con sitio para `alto` pixeles bajo el titulo. */
+static int hay_campanas(const play_menu *mn)
+{
+	int i;
+
+	for (i = 0; i < mn->n_mapas && !mn->mapas[i].ruta; i++)
+		;
+	return i < mn->n_mapas;
+}
+
+/* Los que cuentan en el final: en una mision, sin el del mundo, que es el ultimo. */
+static int jugadores_del_final(const play_game *g)
+{
+	return g->skirmish.n_jugadores - (ee_sk_mundo(&g->skirmish) >= 0);
+}
+
 static int compone_dialogo(menu_geo *geo, int w, int h, int ancho, int alto)
 {
 	hud_zona *p = &geo->panel;
@@ -1875,18 +2039,21 @@ static int lista_total(const play_menu *mn)
 	const ee_red_partida *lista;
 
 	return mn->pantalla == MENU_GUARDADAS ? mn->n_guardadas + mn->guardando :
+		mn->pantalla == MENU_CAMPANAS ? misiones_cuantas(mn, mn->eleccion.campana) :
 		mn->pantalla == MENU_RED ? (int)red_partidas(mn, &lista) : mn->n_mapas;
 }
 
 static int lista_elegida(const play_menu *mn)
 {
-	return mn->pantalla == MENU_GUARDADAS ? mn->guardada : mn->pantalla == MENU_RED ? mn->red.elegida :
+	return mn->pantalla == MENU_GUARDADAS ? mn->guardada : mn->pantalla == MENU_CAMPANAS ?
+		mn->eleccion.mision : mn->pantalla == MENU_RED ? mn->red.elegida :
 		mn->eleccion.mapa;
 }
 
 static int *lista_primera(play_menu *mn)
 {
 	return mn->pantalla == MENU_GUARDADAS ? &mn->primera_guardada :
+		mn->pantalla == MENU_CAMPANAS ? &mn->primera_mision :
 		mn->pantalla == MENU_RED ? &mn->red.primera : &mn->primera;
 }
 
@@ -1896,6 +2063,8 @@ static void lista_elige(play_menu *mn, int fila)
 		elige_guardada(mn, fila);
 	else if (mn->pantalla == MENU_RED)
 		elige_de_la_red(mn, fila);
+	else if (mn->pantalla == MENU_CAMPANAS)
+		misiones_elige(mn, mn->eleccion.campana, fila);
 	else
 		menu_elige_mapa(mn, fila);
 }
@@ -1906,6 +2075,7 @@ static void compone_lista(const play_menu *mn, menu_geo *geo, int id, int x, int
 	hud_zona *l = &geo->lista;
 	int pad = menu_u(geo, 4), total = lista_total(mn);
 	int primera = mn->pantalla == MENU_GUARDADAS ? mn->primera_guardada :
+		mn->pantalla == MENU_CAMPANAS ? mn->primera_mision :
 		mn->pantalla == MENU_RED ? mn->red.primera : mn->primera;
 
 	geo->fila = menu_u(geo, 24);
@@ -2278,6 +2448,64 @@ static const struct {
 	{ MENU_ID_SALA_EXPULSA, "Echar de la sala", "Echar" }
 };
 
+/* La campana, sus misiones y la ficha de la elegida. */
+static void compone_campanas(const play_menu *mn, int w, int h, menu_geo *geo)
+{
+	int margen = menu_u(geo, 24), alto = menu_u(geo, 34), paso = menu_u(geo, 40);
+	int bw = menu_min(w - 2 * margen, menu_u(geo, 960));
+	int bh = menu_min(h - 2 * margen, menu_u(geo, 560));
+	int bx = (w - bw) / 2, by = (h - bh) / 2, col = (bw - margen) / 2, dx = bx + bw - col;
+	int arriba = by + menu_u(geo, 44), pie = by + bh - menu_u(geo, 62);
+	menu_control *c;
+
+	geo->titulo_x = bx;
+	geo->titulo_y = by + menu_u(geo, 4);
+	geo->titulo_alto = menu_u(geo, 20);
+	(void)pon(geo, MENU_ID_CAMPANA, MENU_SELECTOR, "Campa\xf1" "a", bx, arriba, col, alto);
+	compone_lista(mn, geo, MENU_ID_MISIONES, bx, arriba + paso, col, pie - menu_u(geo, 14));
+	geo->previa.x = dx;
+	geo->previa.y = arriba;
+	geo->previa.w = col;
+	geo->previa.h = menu_u(geo, 150);
+	geo->mapa.x = dx + menu_u(geo, 8);
+	geo->mapa.y = arriba + menu_u(geo, 8);
+	geo->mapa.w = geo->mapa.h = geo->previa.h - 2 * menu_u(geo, 8);
+	(void)pon(geo, MENU_ID_DIFICULTAD, MENU_SELECTOR, "Dificultad", dx,
+		arriba + geo->previa.h + menu_u(geo, 12), col, alto);
+	geo->nota.x = dx;
+	geo->nota.y = arriba + geo->previa.h + menu_u(geo, 12) + paso;
+	geo->nota.w = col;
+	geo->nota.h = menu_u(geo, 44);
+	(void)pon(geo, MENU_ID_VOLVER, MENU_BOTON, "Volver", bx, pie, menu_u(geo, 130), menu_u(geo, 38));
+	c = pon(geo, MENU_ID_MISION, MENU_BOTON, "Ver la misi\xf3n", bx + bw - menu_u(geo, 200), pie,
+		menu_u(geo, 200), menu_u(geo, 38));
+	c->principal = 1;
+	c->activo = mn->previa_estado >= 0;
+}
+
+static void compone_mision(const play_menu *mn, int w, int h, menu_geo *geo)
+{
+	int margen = menu_u(geo, 24), alto = menu_u(geo, 38);
+	int bw = menu_min(w - 2 * margen, menu_u(geo, 760));
+	int bh = menu_min(h - 2 * margen, menu_u(geo, 660));
+	int bx = (w - bw) / 2, by = (h - bh) / 2, pie = by + bh - menu_u(geo, 62);
+
+	geo->titulo_x = bx;
+	geo->titulo_y = by + menu_u(geo, 4);
+	geo->titulo_alto = menu_u(geo, 20);
+	geo->relato.x = bx;
+	geo->relato.y = by + menu_u(geo, 44);
+	geo->relato.w = bw;
+	geo->relato.h = pie - menu_u(geo, 14) - geo->relato.y;
+	(void)pon(geo, MENU_ID_VOLVER, MENU_BOTON, "Volver", bx, pie, menu_u(geo, 120), alto);
+	pon(geo, MENU_ID_ESCUCHA, MENU_BOTON, misiones_suena(mn) ? "Callar" : "Escuchar",
+		bx + menu_u(geo, 130), pie, menu_u(geo, 120), alto)->activo = misiones_hay_voz(mn);
+	(void)pon(geo, MENU_ID_DIFICULTAD, MENU_SELECTOR, "Dificultad", bx + menu_u(geo, 260), pie,
+		bw - menu_u(geo, 260 + 170), alto);
+	pon(geo, MENU_ID_EMPEZAR, MENU_BOTON, "Empezar", bx + bw - menu_u(geo, 160), pie,
+		menu_u(geo, 160), alto)->principal = 1;
+}
+
 static int que_confirma(const play_menu *mn)
 {
 	int i = CUANTOS(textos_confirma) - 1;
@@ -2293,6 +2521,7 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 		int id;
 		const char *texto;
 	} inicio[] = {
+		{ MENU_ID_CAMPANAS, "Campa\xf1" "as" },
 		{ MENU_ID_ESCARAMUZA, "Escaramuza" },
 		{ MENU_ID_MULTI, "Multijugador" },
 		{ MENU_ID_CARGAR, "Cargar partida" },
@@ -2310,6 +2539,14 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 		{ MENU_ID_SALIR, "Salir del programa" }
 	}, fin[] = {
 		{ MENU_ID_REINICIAR, "Volver a jugar" },
+		{ MENU_ID_PRINCIPAL, "Men\xfa principal" }
+	}, fin_ganada[] = {
+		{ MENU_ID_SIGUIENTE, "Siguiente misi\xf3n" },
+		{ MENU_ID_REINICIAR, "Volver a jugar" },
+		{ MENU_ID_PRINCIPAL, "Men\xfa principal" }
+	}, fin_perdida[] = {
+		{ MENU_ID_REINICIAR, "Volver a intentarlo" },
+		{ MENU_ID_CARGAR, "Cargar partida" },
 		{ MENU_ID_PRINCIPAL, "Men\xfa principal" }
 	}, pausa_red[] = {
 		{ MENU_ID_CONTINUAR, "Continuar" },
@@ -2331,15 +2568,21 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 	case MENU_INICIO:
 		x = menu_u(geo, 56);
 		geo->titulo_x = x;
-		geo->titulo_y = h / 2 - menu_u(geo, 130);
+		geo->titulo_y = h / 2 - menu_u(geo, 176);
 		geo->titulo_alto = menu_u(geo, 38);
-		y = h / 2 - menu_u(geo, 20);
+		y = h / 2 - menu_u(geo, 66);
 		for (i = 0; i < CUANTOS(inicio); i++, y += paso)
 			pon(geo, inicio[i].id, MENU_BOTON, inicio[i].texto, x, y, menu_u(geo, 250),
-				alto)->principal = i == 0;
+				alto)->principal = inicio[i].id == MENU_ID_ESCARAMUZA;
 		break;
 	case MENU_PARTIDA:
 		compone_partida(mn, w, h, geo);
+		break;
+	case MENU_CAMPANAS:
+		compone_campanas(mn, w, h, geo);
+		break;
+	case MENU_MISION:
+		compone_mision(mn, w, h, geo);
 		break;
 	case MENU_REGLAS:
 		compone_reglas(w, h, geo);
@@ -2417,9 +2660,16 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 			break;
 		}
 		y = compone_dialogo(geo, w, h, 320, CUANTOS(pausa) * paso - paso + alto);
-		for (i = 0; i < CUANTOS(pausa); i++, y += paso)
-			pon(geo, pausa[i].id, MENU_BOTON, pausa[i].texto, geo->titulo_x, y,
-				geo->panel.w - 2 * menu_u(geo, 22), alto)->principal = i == 0;
+		for (i = 0; i < CUANTOS(pausa); i++, y += paso) {
+			menu_control *c = pon(geo, pausa[i].id, MENU_BOTON, pausa[i].texto, geo->titulo_x, y,
+				geo->panel.w - 2 * menu_u(geo, 22), alto);
+
+			c->principal = i == 0;
+			if (c->id == MENU_ID_DIPLOMACIA && mn->g->campana) { /* la lleva el guion */
+				c->id = MENU_ID_OBJETIVOS;
+				c->texto = "Objetivos";
+			}
+		}
 		break;
 	case MENU_CONFIRMA:
 		y = compone_dialogo(geo, w, h, 400, menu_u(geo, 36) + alto);
@@ -2437,7 +2687,7 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 		break;
 	case MENU_FIN:
 		m = menu_u(geo, 20 + FIN_GRAFICA + 10 + FIN_CABECERA + 10) +
-			mn->g->skirmish.n_jugadores * menu_u(geo, FIN_FILA);
+			jugadores_del_final(mn->g) * menu_u(geo, FIN_FILA);
 		y = compone_dialogo(geo, w, h, 660, m + alto);
 		geo->titulo_alto = menu_u(geo, 26);
 		geo->titulo_y = geo->panel.y + menu_u(geo, 20);
@@ -2446,6 +2696,20 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 		geo->nota.w = geo->panel.w - 2 * menu_u(geo, 22);
 		geo->nota.h = m - menu_u(geo, 10);
 		y += m;
+		if (mn->g->campana) {
+			int gana = resultado_local(mn->g) > 0, n = gana ? CUANTOS(fin_ganada) : CUANTOS(fin_perdida);
+
+			ancho = (geo->nota.w - (n - 1) * menu_u(geo, 10)) / n;
+			for (i = 0, x = geo->nota.x; i < n; i++, x += ancho + menu_u(geo, 10)) {
+				menu_control *c = pon(geo, gana ? fin_ganada[i].id : fin_perdida[i].id, MENU_BOTON,
+					gana ? fin_ganada[i].texto : fin_perdida[i].texto, x, y, ancho, alto);
+
+				c->principal = i == 0;
+				if (c->id == MENU_ID_SIGUIENTE && !misiones_hay_siguiente(mn))
+					c->texto = "Las campa\xf1" "as";
+			}
+			break;
+		}
 		ancho = (geo->nota.w - (CUANTOS(fin) - 1) * menu_u(geo, 10)) / CUANTOS(fin);
 		for (i = 0, x = geo->nota.x; i < CUANTOS(fin); i++, x += ancho + menu_u(geo, 10)) {
 			menu_control *c = pon(geo, fin[i].id, MENU_BOTON, fin[i].texto, x, y, ancho, alto);
@@ -2464,6 +2728,8 @@ void menu_compone(const play_menu *mn, int w, int h, menu_geo *geo)
 			!mn->partidas[0])
 			geo->control[i].activo = 0;
 		else if (geo->control[i].id == MENU_ID_DIPLOMACIA && !dip_hay(mn->g))
+			geo->control[i].activo = 0;
+		else if (geo->control[i].id == MENU_ID_CAMPANAS && !hay_campanas(mn))
 			geo->control[i].activo = 0;
 	for (i = 0; i < geo->n; i++)
 		if (geo->control[i].tipo == MENU_SELECTOR)
@@ -2551,7 +2817,7 @@ static void vuelve(play_menu *mn)
 {
 	switch (mn->pantalla) {
 	case MENU_PARTIDA: case MENU_OPCIONES: case MENU_GUARDADAS: case MENU_JUGADORES:
-	case MENU_REGLAS:
+	case MENU_REGLAS: case MENU_CAMPANAS: case MENU_MISION:
 	case MENU_DIPLOMACIA: case MENU_RED: case MENU_SALA:
 		activa(mn, MENU_ID_VOLVER);
 		break;
@@ -2572,7 +2838,15 @@ static void tecla_de_lista(play_menu *mn, int tecla, int w, int h)
 	case EE_PLAY_TECLA_AVPAG: mapa += filas; break;
 	case EE_PLAY_TECLA_INICIO: mapa = 0; break;
 	case EE_PLAY_TECLA_FIN: mapa = lista_total(mn) - 1; break;
+	case EE_PLAY_TECLA_IZQUIERDA:
+		if (mn->pantalla == MENU_CAMPANAS)
+			cambia_valor(mn, MENU_ID_CAMPANA, -1);
+		return;
 	case EE_PLAY_TECLA_DERECHA:
+		if (mn->pantalla == MENU_CAMPANAS) {
+			cambia_valor(mn, MENU_ID_CAMPANA, 1);
+			return;
+		}
 		mn->foco = mn->pantalla == MENU_RED ? MENU_ID_RED_DIRECCION :
 			mn->pantalla != MENU_GUARDADAS ? MENU_ID_EPOCA :
 			mn->guardando ? MENU_ID_NOMBRE : MENU_ID_VOLVER;
@@ -2618,17 +2892,21 @@ static char *campo_de(play_menu *mn, int id, size_t *caben)
 
 int menu_escribe(const play_menu *mn)
 {
-	return mn->pantalla == MENU_SALA || (mn->pantalla == MENU_JUEGO && mn->red.escribe) ||
+	return mn->pantalla == MENU_SALA || (mn->pantalla == MENU_JUEGO && (mn->red.escribe ||
+		campana_escribe(mn->g))) ||
 		(mn->pantalla == MENU_RED && (mn->foco == MENU_ID_RED_NOMBRE || mn->foco == MENU_ID_RED_DIRECCION));
 }
 
 /* Las teclas de la charla durante la partida. 0 si no es suya. */
 static int tecla_charla(play_menu *mn, int tecla)
 {
-	if (!mn->g->red)
+	const play_game *g = mn->g;
+
+	/* en una mision el texto es para su guion; si se corto la red, no hay a quien escribir */
+	if (!g->red && (g->en_red || g->skirmish.guion))
 		return 0;
 	if (!mn->red.escribe) {
-		if (tecla != EE_PLAY_TECLA_INTRO)
+		if (tecla != EE_PLAY_TECLA_INTRO || (!g->red && resultado_local(g)))
 			return 0;
 		mn->red.escribe = 1;
 		mn->red.chat[0] = '\0';
@@ -2660,7 +2938,7 @@ void menu_tecla(play_menu *mn, int tecla, int w, int h)
 		return;
 	}
 	if (mn->pantalla == MENU_JUEGO) {
-		if (tecla_charla(mn, tecla))
+		if (tecla_charla(mn, tecla) || campana_tecla(g, tecla))
 			return;
 		if (tecla == 'p')
 			va_a(mn, MENU_PAUSA, MENU_ID_CONTINUAR);
@@ -2672,6 +2950,8 @@ void menu_tecla(play_menu *mn, int tecla, int w, int h)
 			guarda_rapida(mn);
 		else if (tecla == EE_PLAY_TECLA_F9)
 			carga_rapida(mn);
+		else if (tecla == EE_PLAY_TECLA_F6 && g->campana)
+			avisa_partida(mn, "En una misi\xf3n, las alianzas las lleva su guion", 1);
 		else if (tecla == EE_PLAY_TECLA_F6 && dip_hay(g))
 			abre_diplomacia(mn);
 		else if (tecla == EE_PLAY_TECLA_F6)
@@ -2695,6 +2975,16 @@ void menu_tecla(play_menu *mn, int tecla, int w, int h)
 	}
 	menu_compone(mn, w, h, &geo);
 	c = menu_busca_control(&geo, mn->foco);
+	if (mn->pantalla == MENU_MISION) { /* arriba y abajo pasan el texto */
+		int hoja = geo.relato.h * 4 / 5, linea = menu_cuerpo(&geo) * 4;
+		int pasa = tecla == EE_PLAY_TECLA_ARRIBA ? -linea : tecla == EE_PLAY_TECLA_ABAJO ? linea :
+			tecla == EE_PLAY_TECLA_REPAG ? -hoja : tecla == EE_PLAY_TECLA_AVPAG ? hoja : 0;
+
+		if (pasa) {
+			misiones_pasa(mn, pasa);
+			return;
+		}
+	}
 	if (tecla == EE_PLAY_TECLA_TAB) {
 		mueve_foco(mn, &geo, 1);
 	} else if (tecla == EE_PLAY_TECLA_INTRO) {
@@ -2866,7 +3156,10 @@ void menu_rueda(play_menu *mn, int arriba, int w, int h)
 		rueda_camara(mn->g, arriba);
 	else if (mn->pantalla == MENU_CIVS)
 		civs_rueda(arriba, w, h);
+	else if (mn->pantalla == MENU_MISION)
+		misiones_pasa(mn, arriba ? -60 : 60);
 	else if (mn->pantalla == MENU_GUARDADAS || mn->pantalla == MENU_RED ||
+		mn->pantalla == MENU_CAMPANAS ||
 		(mn->pantalla == MENU_PARTIDA && !mn->eleccion.aleatorio))
 		*lista_primera(mn) = menu_max(menu_min(*lista_primera(mn) + (arriba ? -3 : 3),
 			lista_total(mn) - n_filas(mn, w, h)), 0);
@@ -2913,8 +3206,13 @@ static void avanza_partida(play_menu *mn, float dt)
 		g->dip_nota[0] = '\0';
 	}
 	if (resultado_local(g) && !mn->red.fin_visto) {
+		int ganada = g->campana && resultado_local(g) > 0;
+
 		mn->red.fin_visto = g->en_red;
-		va_a(mn, MENU_FIN, g->en_red ? MENU_ID_CONTINUAR : MENU_ID_REINICIAR);
+		if (ganada)
+			misiones_apunta(mn);
+		va_a(mn, MENU_FIN, g->en_red ? MENU_ID_CONTINUAR : ganada ? MENU_ID_SIGUIENTE :
+			MENU_ID_REINICIAR);
 	} else if (!g->en_red) {
 		partidas_avanza(mn);
 	}
@@ -2944,9 +3242,13 @@ void menu_avanza(play_menu *mn, float dt)
 				empieza_partida(mn);
 		}
 		break;
+	case MENU_MISION:
+		misiones_avanza(mn, dt);
+		break;
 	case MENU_INICIO:
 	case MENU_PARTIDA:
 	case MENU_REGLAS:
+	case MENU_CAMPANAS:
 	case MENU_JUGADORES:
 		mn->previa_espera -= dt;
 		if (!mn->previa_estado && mn->previa_espera <= 0.0f)
@@ -3159,6 +3461,16 @@ static int textos_fila(const play_menu *mn, int fila, const char **nombre, char 
 			"empezada" : lista[fila].ip);
 		return lista[fila].version == EE_RED_VERSION && !lista[fila].empezada;
 	}
+	if (mn->pantalla == MENU_CAMPANAS) {
+		int superada = misiones_superada(mn, mn->eleccion.campana, fila);
+
+		*nombre = misiones_titulo(mn, mn->eleccion.campana, fila);
+		if (superada >= 0)
+			snprintf(resto, n, "Superada (%s)", misiones_dificultad(superada));
+		else
+			resto[0] = '\0';
+		return 1;
+	}
 	if (mn->pantalla != MENU_GUARDADAS) {
 		*nombre = mn->mapas[fila].nombre;
 		snprintf(resto, n, "%s", mn->mapas[fila].grupo);
@@ -3186,7 +3498,7 @@ static void pinta_lista(const play_menu *mn, ee_framebuffer *fb, const menu_geo 
 	int bajo = fila_en(mn, geo, mn->raton_x, mn->raton_y);
 
 	hud_panel(fb, l, menu_u(geo, 8));
-	if ((mn->foco == MENU_ID_LISTA || mn->foco == MENU_ID_PARTIDAS || mn->foco == MENU_ID_RED_LISTA))
+	if ((mn->foco == MENU_ID_LISTA || mn->foco == MENU_ID_MISIONES || mn->foco == MENU_ID_PARTIDAS || mn->foco == MENU_ID_RED_LISTA))
 		hud_contorno(fb, l->x, l->y, l->w, l->h, menu_u(geo, 8), 1, HUD_ACENTO, 170);
 	for (i = 0; i < geo->filas && geo->primera + i < lista_total(mn); i++) {
 		int k = geo->primera + i, y = l->y + pad + i * geo->fila;
@@ -3236,7 +3548,8 @@ static void pinta_previa(const play_menu *mn, ee_framebuffer *fb, const menu_geo
 		m.y += (geo->mapa.h - m.h) / 2;
 		hud_terreno(fb, &m, t, NULL, mn->previa_min_z, mn->previa_max_z);
 	}
-	(void)hud_texto_corto(fb, x, y, alto, 1, HUD_TEXTO, menu_nombre_elegido(mn), ancho);
+	(void)hud_texto_corto(fb, x, y, alto, 1, HUD_TEXTO, mn->pantalla == MENU_CAMPANAS ?
+		misiones_titulo(mn, mn->eleccion.campana, mn->eleccion.mision) : menu_nombre_elegido(mn), ancho);
 	y += menu_u(geo, 22);
 	if (!mn->eleccion.aleatorio && mn->n_mapas) {
 		const menu_mapa *mapa = &mn->mapas[mn->eleccion.mapa];
@@ -3253,7 +3566,7 @@ static void pinta_previa(const play_menu *mn, ee_framebuffer *fb, const menu_geo
 			mn->previa_estado == 1 ? (unsigned long)t->height : lado);
 		(void)hud_texto_corto(fb, x, y, menor, 0, HUD_SUAVE, linea, ancho);
 	}
-	if (!mn->eleccion.aleatorio || mn->previa_estado == 2)
+	if ((!mn->eleccion.aleatorio || mn->previa_estado == 2) && mn->pantalla != MENU_CAMPANAS)
 		(void)hud_texto_corto(fb, x, p->y + p->h - menu_u(geo, 14) - menor, menor, 0, HUD_TENUE,
 			mn->eleccion.aleatorio ? "Se genera al empezar" : "Sin guiones de campa\xf1" "a",
 			ancho);
@@ -3358,7 +3671,7 @@ static void pinta_grafica(const play_menu *mn, ee_framebuffer *fb, const menu_ge
 	hud_redondo(fb, z->x, z->y, z->w, z->h, menu_u(geo, 8), HUD_APAGADO, 230);
 	(void)hud_texto(fb, z->x + menu_u(geo, 10), z->y + menu_u(geo, 8), menor, 0, HUD_SUAVE,
 		"Unidades en pie");
-	for (k = 0; k < m->n_jugadores; k++)
+	for (k = 0; k < jugadores_del_final(mn->g); k++)
 		for (j = 0; j < n; j++)
 			if (m->historia[k][j] > tope)
 				tope = m->historia[k][j];
@@ -3376,7 +3689,7 @@ static void pinta_grafica(const play_menu *mn, ee_framebuffer *fb, const menu_ge
 	(void)hud_texto(fb, x + w - hud_ancho_texto(texto, menor, 0), y + h + menu_u(geo, 6), menor, 0,
 		HUD_TENUE, texto);
 	for (vuelta = 0; vuelta < 2; vuelta++)
-		for (k = 0; k < m->n_jugadores; k++) {
+		for (k = 0; k < jugadores_del_final(mn->g); k++) {
 			uint32_t color = color_de_equipo(mn->g, k);
 			int grosor = menu_max(menu_u(geo, k == mi_equipo ? 3 : 2), 1);
 
@@ -3394,12 +3707,12 @@ static void pinta_fin(const play_menu *mn, ee_framebuffer *fb, const menu_geo *g
 	const ee_sk_match *m = &mn->g->skirmish;
 	const hud_zona *p = &geo->panel, *z = &geo->nota;
 	int gana = resultado_local(mn->g) > 0, menor = menu_menor(geo), cuerpo = menu_cuerpo(geo);
-	int fila = menu_u(geo, FIN_FILA), k, c, y, caidos = 0, rivales = 0;
+	int fila = menu_u(geo, FIN_FILA), k, c, y, caidos = 0, rivales = 0, n = jugadores_del_final(mn->g);
 	uint32_t color = gana ? HUD_VERDE : HUD_ROJO;
 	char texto[160];
 	hud_zona grafica;
 
-	for (k = 0; k < m->n_jugadores; k++)
+	for (k = 0; k < n; k++)
 		if (ee_sk_enemigos(m, mi_equipo, k)) {
 			rivales++;
 			caidos += ee_sk_eliminado(m, k) != 0;
@@ -3407,7 +3720,10 @@ static void pinta_fin(const play_menu *mn, ee_framebuffer *fb, const menu_geo *g
 	/* banda del color del resultado */
 	hud_redondo(fb, p->x + menu_u(geo, 22), p->y + menu_u(geo, 58), p->w - 2 * menu_u(geo, 22),
 		menu_max(menu_u(geo, 2), 1), 0, color, 200);
-	if (maravillas_final(mn->g, texto, sizeof texto))
+	if (mn->g->campana)
+		snprintf(texto, sizeof texto, gana ? "Misi\xf3n superada (%s)" : "No has cumplido la misi\xf3n (%s)",
+			misiones_dificultad(mn->g->dificultad));
+	else if (maravillas_final(mn->g, texto, sizeof texto))
 		;
 	else if (gana)
 		snprintf(texto, sizeof texto, rivales == 1 ? "Has derrotado a tu rival" :
@@ -3444,7 +3760,7 @@ static void pinta_fin(const play_menu *mn, ee_framebuffer *fb, const menu_geo *g
 			y + menor + menu_u(geo, 3), menor, 0, HUD_TENUE, fin_columna[c].abajo);
 	}
 	y += menu_u(geo, FIN_CABECERA);
-	for (k = 0; k < m->n_jugadores; k++, y += fila) {
+	for (k = 0; k < n; k++, y += fila) {
 		int mio = k == mi_equipo, cae = ee_sk_eliminado(m, k) != 0, lado = menu_u(geo, 9);
 		int ty = y + (fila - menu_u(geo, 2) - menor) / 2, x = z->x + menu_u(geo, 8);
 
@@ -3479,6 +3795,8 @@ static const char *titulo_de(const play_menu *mn)
 		return mn->red.prepara == RED_CREA ? "Nueva partida en red" :
 			mn->red.prepara == RED_CAMBIA ? "Opciones de la partida" : "Nueva escaramuza";
 	case MENU_OPCIONES: return "Opciones";
+	case MENU_CAMPANAS: return "Campa\xf1" "as";
+	case MENU_MISION: return misiones_titulo(mn, mn->eleccion.campana, mn->eleccion.mision);
 	case MENU_REGLAS: return "Reglas extra";
 	case MENU_JUGADORES: return "Jugadores y bandos";
 	case MENU_PAUSA: /* en red, abrir el menu no la para */
@@ -3552,6 +3870,15 @@ static const char *nota_de(const play_menu *mn)
 		return mn->red.por_que[0] ? mn->red.por_que : falta;
 	}
 	case MENU_CORTADA: return mn->red.por_que;
+	case MENU_CAMPANAS: {
+		static char cuantas[96];
+
+		if (mn->error[0])
+			return mn->error;
+		snprintf(cuantas, sizeof cuantas, "Superadas: %d de %d misiones.",
+			misiones_superadas(mn, mn->eleccion.campana), misiones_cuantas(mn, mn->eleccion.campana));
+		return cuantas;
+	}
 	case MENU_CONFIRMA:
 		if (mn->confirma_accion == MENU_ID_SALA_EXPULSA)
 			return "Puede volver a entrar mientras haya sitio.";
@@ -3590,6 +3917,8 @@ static const char *pie_de(const play_menu *mn)
 		return mn->guardando ? "Escribe el nombre   Intro: guardar   Tab: siguiente   Esc: volver" :
 			"Flechas: elegir   Intro: cargar   Tab: siguiente   Esc: volver";
 	case MENU_INICIO: return "Flechas: elegir   Intro: aceptar";
+	case MENU_CAMPANAS: return "Flechas: misi\xf3n y campa\xf1" "a   Tab: siguiente   Intro: ver   Esc: volver";
+	case MENU_MISION: return "Flechas o rueda: pasar el texto   Tab: siguiente   Intro: aceptar   Esc: volver";
 	case MENU_RED: return "Tab: siguiente   Intro: aceptar   Esc: volver";
 	case MENU_SALA: return "Clic o flechas: elegir   Escribe e Intro: mensaje   Esc: salir";
 	default: return "";
@@ -3671,7 +4000,7 @@ void menu_pinta(play_menu *mn, ee_framebuffer *fb)
 	if (mn->hay_partida)
 		render_escaramuza(mn->g, fb);
 	if (mn->pantalla == MENU_JUEGO) {
-		if (mn->g->en_red)
+		if (mn->g->en_red || !mn->g->skirmish.guion)
 			red_pinta(mn, fb);
 		return;
 	}
@@ -3698,7 +4027,8 @@ void menu_pinta(play_menu *mn, ee_framebuffer *fb)
 			HUD_TEXTO, "Cargando");
 		centra_texto(fb, &todo, fb->height / 2 + menu_u(&geo, 8), menu_cuerpo(&geo), 0,
 			HUD_SUAVE, mn->red.cargada ? "Esperando a los dem\xe1s" :
-			mn->carga_fichero[0] ? mn->carga_nombre : menu_nombre_elegido(mn));
+			mn->carga_fichero[0] ? mn->carga_nombre : mn->eleccion.con_guion ?
+			misiones_titulo(mn, mn->eleccion.campana, mn->eleccion.mision) : menu_nombre_elegido(mn));
 		return;
 	}
 	if (geo.panel.w) {
@@ -3717,6 +4047,17 @@ void menu_pinta(play_menu *mn, ee_framebuffer *fb)
 		pinta_lista(mn, fb, &geo);
 	if (geo.previa.w)
 		pinta_previa(mn, fb, &geo);
+	if (geo.relato.w) {
+		hud_zona dentro = geo.relato;
+		int borde = menu_u(&geo, 14);
+
+		hud_panel(fb, &geo.relato, menu_u(&geo, 8));
+		dentro.x += borde;
+		dentro.y += borde;
+		dentro.w -= 2 * borde + menu_u(&geo, 8);
+		dentro.h -= 2 * borde;
+		misiones_pinta(mn, fb, &dentro, menu_cuerpo(&geo));
+	}
 	for (i = 0; i < geo.n; i++)
 		pinta_control(mn, fb, &geo, &geo.control[i]);
 	if (mn->pantalla == MENU_SALA)
@@ -3750,7 +4091,7 @@ int menu_salta_a(play_menu *mn, const char *pantalla, unsigned long pasos)
 	static const char *const nombres[] = {
 		"inicio", "partida", "opciones", "juego", "pausa", "victoria", "derrota",
 		"guardar", "cargar", "jugadores", "diplomacia", "red", "sala",
-		"reglas"
+		"reglas", "campanas", "mision"
 	};
 	int k;
 	unsigned long i;
@@ -3769,6 +4110,12 @@ int menu_salta_a(play_menu *mn, const char *pantalla, unsigned long pasos)
 	}
 	if (k == 1 || k == 2) {
 		activa(mn, k == 1 ? MENU_ID_ESCARAMUZA : MENU_ID_OPCIONES);
+		return 0;
+	}
+	if (k == 14 || k == 15) {
+		activa(mn, MENU_ID_CAMPANAS);
+		if (k == 15)
+			activa(mn, MENU_ID_MISION);
 		return 0;
 	}
 	if (k == 13) {
@@ -3826,6 +4173,8 @@ static int tecla_de_letra(int c)
 	case '{': return EE_PLAY_TECLA_F5;
 	case '}': return EE_PLAY_TECLA_F9;
 	case '`': return EE_PLAY_TECLA_F6;
+	case '%': return EE_PLAY_TECLA_F4;
+	case '&': return EE_PLAY_TECLA_F1;
 	default: return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
 	}
 }

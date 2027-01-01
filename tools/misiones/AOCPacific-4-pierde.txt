@@ -1,0 +1,6 @@
+# Los merodeadores de Merrill, de frente y sin buscar las minas: Merrill cae y se pierde.
+mision 4
+pierde
+espera 120
+mata soldados o184 600
+hasta d52

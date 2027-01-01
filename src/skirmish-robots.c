@@ -15,12 +15,14 @@
 #define RESONADOR_VECES 7.0f
 #define RESONADOR_MIN 1.0f
 #define RESONADOR_MAX 700.0f
+/* [p] y no mas de esta parte de la vida entera: de un golpe mataba a todos los tanques */
+#define RESONADOR_VIDA 0.5f
 /* [d] la parte de la vida con la que llega el que se teletransporta (+100) */
 #define TELETRANSPORTE_VIDA 0.5f
-/* Desde aqui, propio. Celdas a las que se busca sitio al llegar */
+/* Desde aqui, propio. Segundos que no se puede volver a mandar a otra epoca a quien vuelve */
+#define SALTO_DESCANSO 45.0f
+/* Celdas a las que se busca sitio al llegar */
 #define BUSCA_SITIO 12
-/* El estallido de una Furia, en celdas; a los edificios tambien les llega */
-#define FURIA_RADIO 3.0f
 /* Cada cuantos pasos se mira quien tiene cerca un Poseidon y cuanto le dura, en segundos */
 #define CADA_CAMUFLAJE 5u
 /* Del rival: hasta donde mira cada robot, en celdas; cuantos juntos merecen un pulso o el
@@ -31,7 +33,7 @@
 
 static float segundos(const ee_sk_match *m, int tipo)
 {
-	return (float)m->religion->db->calamidad[tipo].duracion_ms * 0.001f;
+	return ee_calamidades_dura(&m->religion->cal, tipo);
 }
 
 static int de_los_suyos(const ee_sk_match *m, int team, int otro)
@@ -60,8 +62,8 @@ int robot_estado(const ee_sk_match *m, const ee_sk_entity *e, int tipo, int blan
 	case EE_CAL_ESCUDO:
 		return o && de_los_suyos(m, e->team, o->team) ? estado : EE_LANZA_BLANCO;
 	case EE_CAL_SALTO:
-		/* ni quien lleva a otros dentro ni un avion en su pista */
-		return !o || o->dentro > 0 || ee_sk_is_factory_ship(o) || ee_sk_on_deck(m, o) ||
+		/* ni quien acaba de volver, ni quien lleva a otros dentro, ni un avion en su pista */
+		return !o || o->sin_salto > 0.0f || o->dentro > 0 || ee_sk_is_factory_ship(o) || ee_sk_on_deck(m, o) ||
 			(o->aire && o->altura <= 0.0f) ? EE_LANZA_BLANCO : estado;
 	case EE_CAL_TELETRANSPORTE:
 		if (ee_sk_seen(m, e->team, x, y) == EE_SIN_EXPLORAR || (m->caminos &&
@@ -108,7 +110,7 @@ static void en_el_area(ee_sk_match *m, int team, int tipo, float x, float y)
 
 			ee_sk_stats_team(m, o->team, o->type_id, 0, &stats);
 			dana_sin_moral(m, (int)i, fminf(fmaxf(RESONADOR_VECES * stats.golpe, RESONADOR_MIN),
-				RESONADOR_MAX));
+				fminf(RESONADOR_MAX, RESONADOR_VIDA * o->max_hp)));
 		}
 	}
 }
@@ -124,6 +126,7 @@ void robot_aplica(ee_sk_match *m, ee_sk_entity *e, int tipo, int blanco, float x
 		break;
 	case EE_CAL_SALTO:
 		o->ausente = segundos(m, tipo);
+		o->sin_salto = o->ausente + SALTO_DESCANSO;
 		o->state = EE_SK_IDLE;
 		o->modo = EE_SK_MODO_DERECHO;
 		o->target = o->source = o->build_site = o->pendiente = -1;
@@ -163,6 +166,7 @@ void robots_paso(ee_sk_match *m, float dt)
 		if (!(e->escudo > 0.0f))
 			e->escudo_resto = 0.0f;
 		gasta(&e->pulso, dt);
+		gasta(&e->sin_salto, dt);
 		if (e->ausente > 0.0f) {
 			gasta(&e->ausente, dt);
 			if (!(e->ausente > 0.0f)) /* alguien ha podido construir ahi */
@@ -190,7 +194,7 @@ static void estalla_furia(ee_sk_match *m, int team, float x, float y)
 {
 	ee_sk_estallido *s = &m->estallidos[m->n_estallidos++ % EE_SK_ESTALLIDOS];
 	const ee_economy_object *furia = m->economy ? ee_economy_get(m->economy, EE_SK_FURIA_ID) : NULL;
-	float radio = FURIA_RADIO * EE_SK_CELDA_JUEGO;
+	float radio = EE_SK_FURIA_RADIO;
 	ee_sk_stats stats;
 	size_t i;
 
@@ -343,7 +347,7 @@ static void ia_robot(ee_sk_match *m, int team, int quien)
 			cerca = (int)i;
 			mejor_d = d;
 		}
-		if (o->max_hp > fuerza && (b[i].afecta & (1u << EE_CAL_SALTO))) {
+		if (o->max_hp > fuerza && !(o->sin_salto > 0.0f) && (b[i].afecta & (1u << EE_CAL_SALTO))) {
 			fuerte = (int)i;
 			fuerza = o->max_hp;
 		}

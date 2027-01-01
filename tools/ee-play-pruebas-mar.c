@@ -558,6 +558,79 @@ static int investiga_ya(ee_sk_match *m, uint32_t mejora)
 	return ee_sk_research_done(m, 0, mejora);
 }
 
+/* Las versiones B: cuestan un 10 % mas, sueltan tres bombas, vuelven a por otras tres y siguen
+ * con su blanco. Y el blindaje y la vista de los portaaviones. */
+static int prueba_aviones_b(const play_game *g, ee_sk_match *m)
+{
+	int barco, avion, normal, blanco, i, k, sueltas = 0, viajes = 0, antes = EE_AVION_B_BOMBAS;
+	float coste[7], caro[7], base, mas, otro, vida;
+
+	empieza(g, m, 10);
+	barco = ee_sk_spawn(m, EE_SK_CARRIER_ID, 0, 60.0f, 20.0f);
+	PIDE(barco >= 0);
+	PIDE(ee_sk_is_naval_plane(m, EE_CORSAIR_B_ID) && ee_sk_can_train(m, 0, EE_CORSAIR_B_ID));
+	PIDE(ee_sk_available(m, 0, EE_CORSAIR_B_ID) && !ee_sk_available(m, 0, EE_F14_B_ID));
+	PIDE(ee_sk_object_cost(m, CORSAIR, coste) == 0 && ee_sk_object_cost(m, EE_CORSAIR_B_ID, caro) == 0);
+	for (k = 0; k < 7; k++)
+		PIDE(fabsf(caro[k] - 1.1f * coste[k]) < 0.51f);
+	PIDE(ee_sk_plane_class(m, EE_CORSAIR_B_ID) == EE_SK_AIRE_BOMBARDERO &&
+		ee_sk_plane_class(m, CORSAIR) == EE_SK_AIRE_CAZA);
+	PIDE(ee_sk_queue_at(m, 0, barco, EE_CORSAIR_B_ID) == 0);
+	pasa(m, 26.0f);
+	avion = el_de_tipo(m, EE_CORSAIR_B_ID);
+	PIDE(avion >= 0 && m->entities[avion].base == barco && m->entities[avion].bombas == 3);
+	normal = ee_sk_spawn(m, CORSAIR, 0, 60.0f, 20.0f);
+	PIDE(normal >= 0);
+
+	/* un blanco que aguanta: tres bombas por viaje y ni una mas */
+	blanco = ee_sk_spawn(m, EE_SK_CARRIER_ID, 1, 60.0f, 40.0f);
+	PIDE(blanco >= 0);
+	m->entities[blanco].hp = m->entities[blanco].max_hp = 1.0e6f;
+	ee_sk_order_attack(m, 0, &avion, 1, blanco);
+	PIDE(m->entities[avion].target == blanco);
+	for (i = 0; i < 1200 && viajes < 2; i++) {
+		int quedan;
+
+		vida = m->entities[blanco].hp;
+		pasa(m, 0.1f);
+		quedan = m->entities[avion].bombas;
+		PIDE(m->entities[avion].alive && quedan >= 0 && quedan <= 3);
+		if (quedan < antes) {
+			PIDE(quedan == antes - 1 && m->entities[blanco].hp < vida);
+			sueltas++;
+		} else if (quedan > antes) {
+			PIDE(quedan == 3 && m->entities[avion].altura < 0.5f); /* en el barco */
+			viajes++;
+		} else {
+			PIDE(m->entities[blanco].hp == vida);
+		}
+		antes = quedan;
+	}
+	PIDE(viajes == 2 && sueltas == 6);
+
+	/* la mejora de los normales es tambien la suya */
+	m->epoch[0] = 11;
+	PIDE(investiga_ya(m, MEJORA_F14));
+	PIDE(m->entities[avion].type_id == EE_F14_B_ID && m->entities[normal].type_id == F14);
+	PIDE(ee_sk_available(m, 0, EE_F14_B_ID) && !ee_sk_available(m, 0, EE_CORSAIR_B_ID));
+
+	/* el blindaje: un 15 %, y sube con cada punto */
+	PIDE(fabsf(ee_sk_plating(m, 0, EE_SK_CARRIER_ID) - 0.15f) < 0.001f &&
+		ee_sk_plating(m, 0, SUBMARINO) == 0.0f);
+	PIDE(ee_sk_upgrade_state(m, 0, F14, EE_MEJORA_BLINDAJE) == EE_SK_MEJORA_NO_HAY);
+	PIDE(ee_sk_upgrade(m, 0, EE_SK_CARRIER_ID, EE_MEJORA_BLINDAJE) == EE_SK_MEJORA_OK);
+	pasa(m, EE_MEJORAS_TIEMPO + 1.0f);
+	PIDE(fabsf(ee_sk_plating(m, 0, EE_SK_CARRIER_ID) - 0.165f) < 0.001f);
+	ee_sk_stat(m, 0, EE_SK_CARRIER_ID, EE_MEJORA_BLINDAJE, &base, &mas, &otro);
+	PIDE(fabsf(base - 15.0f) < 0.01f && fabsf(mas - 1.5f) < 0.01f);
+
+	/* y ven mas que en los datos */
+	PIDE(ee_sk_sight(m, 0, EE_SK_CARRIER_ID, 0) > 3.9f * ee_sk_sight_data(m, 0, EE_SK_CARRIER_ID, 0));
+	PIDE(ee_sk_sight(m, 0, F14, 0) > 1.5f * ee_sk_sight_data(m, 0, F14, 0) &&
+		ee_sk_sight(m, 0, SUBMARINO, 0) == ee_sk_sight_data(m, 0, SUBMARINO, 0));
+	return 0;
+}
+
 /* El astillero, los submarinos y el portaaviones: sus aviones salen, vuelven a el aunque se
  * mueva, y se hunden con el. */
 static int prueba_portaaviones(const play_game *g, ee_sk_match *m)
@@ -974,6 +1047,11 @@ static int prueba_hangares(const play_game *g, ee_sk_match *m)
 	PIDE(fabsf(m->entities[caza[0]].combustible - 39.0f) < 0.001f);
 	ee_sk_stats_team(m, 0, 379, 0, &luego); /* los bombarderos son otra familia */
 	PIDE(luego.tiempo_vuelo == 30.0f);
+	ee_sk_stats_team(m, 1, 77, 0, &antes); /* cada generacion vuela mas: P-51, F-15 y Nebula */
+	ee_sk_stats_team(m, 1, 8, 0, &luego);
+	PIDE(antes.tiempo_vuelo == 34.0f && luego.tiempo_vuelo == 38.0f);
+	ee_sk_stats_team(m, 1, 330, 0, &luego);
+	PIDE(luego.tiempo_vuelo == 46.0f);
 	return 0;
 }
 
@@ -1560,7 +1638,7 @@ static int prueba_panel_hangar(play_game *g)
 		for (x = geo.seleccion.x; x < geo.seleccion.x + geo.seleccion.w; x += 2)
 			if ((k = hud_mejora(g, x, y, w, h, &base)) >= 0)
 				vistas |= 1 << k;
-	PIDE(vistas == (1 << EE_MEJORA_CUANTAS) - 1);
+	PIDE(vistas == (1 << EE_MEJORA_BLINDAJE) - 1); /* todas menos la de los portaaviones */
 	/* y B le pone el suyo a un caza */
 	(void)pulsa_tecla(g, 'b');
 	PIDE(g->modo_marcha == EE_PLAY_MODO_CAZAS && hangar_modo(g->modo_marcha));
@@ -1819,6 +1897,7 @@ int comprueba_mar(play_game *g)
 		{ "mejoras", prueba_mejoras },
 		{ "rival", prueba_rival },
 		{ "portaaviones", prueba_portaaviones },
+		{ "aviones B y blindaje", prueba_aviones_b },
 		{ "hangares", prueba_hangares }, { "pista", prueba_pista },
 		{ "ordenes del aire", prueba_ordenes_del_aire },
 		{ "rumbo de los aviones", prueba_rumbo },

@@ -75,6 +75,8 @@ typedef struct {
 void ee_mezclador_inicia(ee_mezclador *m, uint32_t frecuencia);
 /* 1 si la voz va a sonar; 0 si no cabe, acaba de empezar otra igual o no se oiria. */
 int ee_mezclador_suena(ee_mezclador *m, const ee_mezcla_pedido *p);
+/* Apaga lo que suene en ese canal; durante unas milesimas sigue usando sus muestras. */
+void ee_mezclador_corta(ee_mezclador *m, int canal);
 /* Deja de usar ya todas las muestras. Es un corte seco: antes hay que parar la salida. */
 void ee_mezclador_calla(ee_mezclador *m);
 /* Volumen de un grupo, de 0 a 1. Cambia en unas centesimas de segundo. */

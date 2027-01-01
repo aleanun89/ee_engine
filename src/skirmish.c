@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Escaramuza propia: entidades, produccion, recoleccion, combate e IA rival. */
 #include "guardado-interno.h"
-#include "skirmish-interno.h"
+#include "skirmish-guion-interno.h"
+#include "ee/misil.h"
 #include "ee/salidas.h"
 #include "ee/tiro.h"
 
@@ -99,6 +100,16 @@ static const ee_sk_rule reglas[] = {
 	  .aire = 1 },
 	{ .object_id = 680, .cost = { 0, 0, 0, 0, 0, 60, 60 }, .train_time = 25.0f,
 	  .hp = 260.0f, .attack = 100.0f, .range = 6.0f, .speed = 9.0f, .label = "Avenger",
+	  .aire = 1 },
+	/* y las mismas con bombas: solo existen con datos */
+	{ .object_id = EE_CORSAIR_B_ID, .cost = { 0, 0, 0, 0, 0, 66, 66 }, .train_time = 25.0f,
+	  .hp = 170.0f, .attack = 120.0f, .range = 5.0f, .speed = 7.5f, .label = "Corsair-B",
+	  .aire = 1 },
+	{ .object_id = EE_F14_B_ID, .cost = { 0, 0, 0, 0, 0, 66, 66 }, .train_time = 25.0f,
+	  .hp = 240.0f, .attack = 170.0f, .range = 5.0f, .speed = 9.0f, .label = "F-14B",
+	  .aire = 1 },
+	{ .object_id = EE_AVENGER_B_ID, .cost = { 0, 0, 0, 0, 0, 66, 66 }, .train_time = 25.0f,
+	  .hp = 260.0f, .attack = 220.0f, .range = 5.0f, .speed = 9.0f, .label = "Avenger-B",
 	  .aire = 1 },
 	/* edificios */
 	{ .object_id = 41, .cost = { 0 }, .train_time = 0.0f, .hp = 2000.0f, .attack = 8.0f,
@@ -664,6 +675,15 @@ static void anade_cambios_de(ee_sk_match *m, const ee_tech_node *n)
 		if (c->a == EE_SK_ROBOT_FARM_ID && nodo_tech(m, c->de))
 			c->retira = nodo_tech(m, c->de)->tech_id;
 		t->n_cambios++;
+		/* las versiones B van con las suyas */
+		if (nodo_tech(m, ee_avion_b_de(c->de)) && ee_sk_rule_of(m, ee_avion_b_de(c->a))) {
+			cambio_tech *b = &t->cambios[t->n_cambios++];
+
+			b->tech = c->tech;
+			b->de = ee_avion_b_de(c->de);
+			b->a = ee_avion_b_de(c->a);
+			b->retira = c->retira ? nodo_tech(m, b->de)->tech_id : 0;
+		}
 	}
 }
 
@@ -673,7 +693,7 @@ static void anade_cambios(ee_sk_match *m)
 	const ee_techtree_db *db = m->techtree;
 	size_t i;
 
-	t->cambios = (cambio_tech *)ee_calloc(db->n_effects + 1, sizeof *t->cambios);
+	t->cambios = (cambio_tech *)ee_calloc(2 * db->n_effects + 1, sizeof *t->cambios);
 	for (i = 0; i < db->n_nodes; i++)
 		if (db->nodes[i].n_effects && ee_tech_node_is_research(&db->nodes[i]) &&
 			fila_util(db, &db->nodes[i], REQUISITOS))
@@ -735,6 +755,8 @@ static void prepara_tablas(ee_sk_match *m)
 		int suelta = reglas[i].building || reglas[i].aire || !m->economy ||
 			reglas[i].object_id == EE_SK_CITIZEN_ID;
 
+		if (ee_avion_b_normal(reglas[i].object_id) && !nodo_tech(m, reglas[i].object_id))
+			continue; /* sin su fila no los haria nadie */
 		if (suelta && (!reglas[i].espacio || (nodo_tech(m, reglas[i].object_id) &&
 			(!m->economy || ee_economy_get(m->economy, reglas[i].object_id)))))
 			anade_regla(t, &reglas[i]);
@@ -1204,7 +1226,8 @@ int ee_sk_population(const ee_sk_match *m, int team)
 		return 0;
 	for (i = 0; i < m->n_entities; i++)
 		if (m->entities[i].alive && m->entities[i].team == team &&
-			!m->entities[i].building && !(m->entities[i].a_bordo > 0 &&
+			!m->entities[i].building && !(m->entities[i].marcas & EE_SK_MARCA_ADORNO) &&
+			!(m->entities[i].a_bordo > 0 &&
 			m->entities[m->entities[i].a_bordo - 1].type_id == EE_SK_FORTRESS_ID))
 			n += poblacion_de(m, m->entities[i].type_id);
 	return n;
@@ -1225,7 +1248,8 @@ int ee_sk_queue_population(const ee_sk_match *m, int team)
 
 int ee_sk_pop_cap(const ee_sk_match *m, int team)
 {
-	int tope = m && team >= 0 && team < m->n_jugadores ? m->unit_limit / m->n_jugadores : 0;
+	int tope = m && team >= 0 && team < m->n_jugadores ? (m->guion ? m->guion->tope[team] :
+		m->unit_limit / m->n_jugadores) : 0;
 	float mas = tope ? ee_sk_civ_part(m, team, 0, EE_CIV_POBLACION) : 0.0f;
 
 	return maravilla_poblacion(m, team, mas > 0.0f ? (int)((float)tope * (1.0f + mas) + 0.5f) : tope);
@@ -1353,6 +1377,8 @@ int ee_sk_research_open(const ee_sk_match *m, int team, uint32_t tech_id)
 {
 	const ee_tech_node *n = m ? ee_techtree_get(m->techtree, tech_id) : NULL;
 
+	if (guion_tecnologia(m, team, tech_id))
+		return n && guion_tecnologia(m, team, tech_id) == EE_SG_TEC_DADA;
 	return n && !retirada(m, team, tech_id) && (!n->requires_power ||
 		ee_sk_research_done(m, team, n->requires_power)) && (n->requires_tech != TEC_CRUZADOS ||
 		ee_sk_research_done(m, team, TEC_CRUZADOS));
@@ -1398,6 +1424,8 @@ int ee_sk_available(const ee_sk_match *m, int team, uint32_t object_id)
 	if (!m || team < 0 || team >= m->n_jugadores)
 		return 0;
 	if (node) {
+		if (guion_tecnologia(m, team, node->tech_id))
+			return guion_tecnologia(m, team, node->tech_id) == EE_SG_TEC_DADA;
 		if (!ee_tech_available_in_epoch(node, m->epoch[team]) || retirada(m, team, node->tech_id))
 			return 0;
 		/* la fila puede pedir una tecnologia investigada antes */
@@ -1483,6 +1511,10 @@ static const ee_tech_node *fila_epoca(const ee_sk_match *m, int team, ee_tech_no
 	if (!m || team < 0 || team >= m->n_jugadores)
 		return NULL;
 	next = m->epoch[team] + 1;
+	if (m->guion && ((int)next > m->guion->epoca_final[team] ||
+		guion_tecnologia(m, team, next) == EE_SG_TEC_QUITADA) &&
+		guion_tecnologia(m, team, next) != EE_SG_TEC_DADA)
+		return NULL;
 	if (next >= EE_ECONOMY_EPOCHS || (m->epoca_tope && next >= m->epoca_tope) || (m->economy && next >= m->economy->n_epochs) ||
 		(m->techtree && next >= m->techtree->n_epochs))
 		return NULL;
@@ -1577,6 +1609,9 @@ int ee_sk_eliminado(const ee_sk_match *m, int team)
 
 int es_rival(const ee_sk_match *m, int a, int b)
 {
+	/* lo que no es de nadie, animales y ruinas, no es rival de nadie */
+	if (m->guion && (a == m->guion->mundo || b == m->guion->mundo))
+		return 0;
 	return ee_sk_enemigos(m, a, b) && !ee_sk_eliminado(m, b);
 }
 
@@ -1618,9 +1653,11 @@ void ee_sk_free(ee_sk_match *m)
 	libera_tablas(m->tablas);
 	ee_paths_free(m->caminos);
 	libera_indice(m->indice);
+	fuentes_libera(m);
 	ee_granjas_libera(&m->granjas);
 	niebla_libera(m);
 	religion_libera(m);
+	guion_libera(m);
 	civ_libera(m);
 	ee_sigilo_libera(&m->sigilo);
 	ee_misiles_libera(&m->misiles);
@@ -1889,6 +1926,19 @@ static float escala_velocidad(const ee_sk_match *m, uint32_t type_id, const ee_e
  * las unidades. */
 #define EE_SK_CUERPO_A_CUERPO 1.2f
 
+/* Lo que vuela un avion sin repostar: mas cuanto mas moderno. */
+static float vuelo_de(const ee_economy_object *o)
+{
+	int epoca = 0;
+
+	if (o->air != EE_AIR_PLANE || !(o->flight_time > 0.0f))
+		return 0.0f;
+	while (epoca < 31 && !(o->epoch_mask >> epoca & 1u))
+		epoca++;
+	return o->flight_time + (epoca > EE_SK_EPOCA_AVIONES && epoca < 31 ? EE_SK_VUELO_POR_EPOCA *
+		(float)(epoca - EE_SK_EPOCA_AVIONES) : 0.0f);
+}
+
 void ee_sk_stats_of(const ee_sk_match *m, uint32_t type_id, int building, ee_sk_stats *out)
 {
 	const ee_economy_object *o = m && m->economy ? ee_economy_get(m->economy, type_id) : NULL;
@@ -1900,7 +1950,7 @@ void ee_sk_stats_of(const ee_sk_match *m, uint32_t type_id, int building, ee_sk_
 		out->alcance_juego = o->attack_range;
 		out->range = o->attack_range * EE_SK_CELDA_JUEGO;
 		out->speed = o->velocity * escala_velocidad(m, type_id, o);
-		out->tiempo_vuelo = o->flight_time;
+		out->tiempo_vuelo = vuelo_de(o);
 		if (o->attack_period > 0.0f) {
 			out->golpe = o->attack;
 			out->attack = o->attack / o->attack_period;
@@ -1994,7 +2044,8 @@ static float base_mejorable(const ee_sk_match *m, uint32_t type_id, int stat)
 	base = stat == EE_MEJORA_ATAQUE ? (o->attack_period > 0.0f ? o->attack : 0.0f) :
 		stat == EE_MEJORA_VIDA ? o->hit_points : stat == EE_MEJORA_VELOCIDAD ? o->velocity :
 		stat == EE_MEJORA_ALCANCE ? o->attack_range :
-		stat == EE_MEJORA_COMBUSTIBLE ? (o->air == EE_AIR_PLANE ? o->flight_time : 0.0f) :
+		stat == EE_MEJORA_COMBUSTIBLE ? vuelo_de(o) :
+		stat == EE_MEJORA_BLINDAJE ? 100.0f * o->plating :
 		o->armour[stat - EE_MEJORA_ARMADURA];
 	/* cuerpo a cuerpo no se llega mas lejos, por muchos puntos que se le pongan */
 	if (stat == EE_MEJORA_ALCANCE && base * EE_SK_CELDA_JUEGO < EE_SK_CUERPO_A_CUERPO)
@@ -2029,7 +2080,9 @@ void ee_sk_stat(const ee_sk_match *m, int team, uint32_t type_id, int stat, floa
 	else if (stat == EE_MEJORA_ALCANCE)
 		*base = o->attack > 0.0f ? o->attack_range : 0.0f;
 	else if (stat == EE_MEJORA_COMBUSTIBLE)
-		*base = o->air == EE_AIR_PLANE ? o->flight_time : 0.0f;
+		*base = vuelo_de(o);
+	else if (stat == EE_MEJORA_BLINDAJE)
+		*base = 100.0f * o->plating;
 	else
 		*base = o->armour[stat - EE_MEJORA_ARMADURA];
 	if (m->civs && *base > 0.0f && stat != EE_MEJORA_ALCANCE)
@@ -2183,6 +2236,8 @@ void ee_sk_stats_team(const ee_sk_match *m, int team, uint32_t type_id, int buil
 	/* los puntos se suman a lo investigado, tambien sobre los datos (suposicion) */
 	out->hp *= 1.0f + (b ? b->vida : 0.0f) + parte_mejorada(m, team, type_id, EE_MEJORA_VIDA) +
 		ee_sk_civ_part(m, team, type_id, EE_CIV_VIDA) + maravilla_vida(m, team, type_id);
+	if (m && m->guion && out->hp < 1.0f)
+		out->hp = 1.0f; /* un guion la puede dejar en nada */
 	o = ee_sk_civ(m, team) ? ee_economy_get(m->economy, type_id) : NULL;
 	if (o) {
 		out->speed += o->velocity * ee_sk_civ_part(m, team, type_id, EE_CIV_VELOCIDAD) *
@@ -2208,11 +2263,18 @@ void ee_sk_stats_team(const ee_sk_match *m, int team, uint32_t type_id, int buil
 	if (b && b->velocidad != 0.0f)
 		out->speed += b->velocidad * escala_velocidad(m, type_id,
 			m->economy ? ee_economy_get(m->economy, type_id) : NULL);
+	if (m && m->guion && out->speed < 0.0f)
+		out->speed = 0.0f;
 	if (b && b->alcance != 0.0f) {
 		out->alcance_juego += b->alcance;
 		out->range = out->alcance_juego * EE_SK_CELDA_JUEGO;
 	}
 	ataque = bono_ataque(m, team, type_id);
+	if (out->golpe > 0.0f && ataque < 0.0f) { /* solo lo baja un guion */
+		ataque = out->golpe + ataque > 0.0f ? ataque : -out->golpe;
+		out->attack *= (out->golpe + ataque) / out->golpe;
+		out->golpe += ataque;
+	}
 	if (out->golpe > 0.0f && ataque > 0.0f) {
 		out->attack *= (out->golpe + ataque) / out->golpe;
 		out->golpe += ataque;
@@ -2298,6 +2360,7 @@ static int crea_entidad(ee_sk_match *m, uint32_t type_id, int team, float x, flo
 		e->aire = object->air;
 		e->altura_vuelo = object->altitude;
 		e->combustible = stats.tiempo_vuelo;
+		e->bombas = ee_avion_b_normal(type_id) ? EE_AVION_B_BOMBAS : 0;
 	}
 	e->dentro = object && building ? (int)object->garrison_start : 0;
 	e->muro = rule ? rule->muro : 0;
@@ -2323,6 +2386,32 @@ int ee_sk_spawn_object(ee_sk_match *m, uint32_t type_id, int team, float x, floa
 		int building)
 {
 	return crea_entidad(m, type_id, team, x, y, building);
+}
+
+void bonifica_clase(ee_sk_match *m, int team, uint32_t type_id, float vida, float ataque,
+		float velocidad, float vista, float alcance)
+{
+	bono_objeto *b = m->tablas && type_id < m->tablas->n_objetos ?
+		&m->tablas->bono[team][type_id] : NULL;
+
+	if (!b)
+		return;
+	b->vida += vida;
+	b->ataque += ataque;
+	b->velocidad += velocidad;
+	b->vista += vista;
+	b->alcance += alcance;
+	if (vida == 0.0f)
+		return;
+	if (b->vida <= -1.0f) { /* no les queda ninguna */
+		size_t i;
+
+		for (i = 0; i < m->n_entities; i++)
+			if (m->entities[i].alive && m->entities[i].team == team &&
+				m->entities[i].type_id == type_id)
+				retira_entidad(m, (int)i, 1);
+	}
+	pone_al_dia_la_vida(m, team);
 }
 
 /* Los tipos y la vida de lo que hay en el campo siguen a la mejora, con el dano que
@@ -2810,7 +2899,8 @@ static void rehace_caminos(ee_sk_match *m)
 					continue;
 				suelo = m->suelo ? m->suelo(m->suelo_datos, x, y) : EE_SK_SUELO_TIERRA;
 				ee_paths_ground(m->caminos, cx, cy, suelo == EE_SK_SUELO_AGUA ? EE_PASO_AGUA :
-					suelo == EE_SK_SUELO_ESPACIO ? EE_PASO_ESPACIO : EE_PASO_TIERRA);
+					suelo == EE_SK_SUELO_ESPACIO ? EE_PASO_ESPACIO :
+					suelo == EE_SK_SUELO_RISCO ? EE_PASO_RISCO : EE_PASO_TIERRA);
 			}
 	}
 	ee_paths_players(m->caminos, m->n_jugadores);
@@ -2824,7 +2914,8 @@ static void rehace_caminos(ee_sk_match *m)
 		const ee_sk_entity *e = &m->entities[i];
 		int desde[2], hasta[2], paso;
 
-		if (!e->alive || !e->building || e->under_construction || (!e->muro && !estorba(m, e)))
+		if (!e->alive || !e->building || e->under_construction || e->ausente > 0.0f ||
+			(!e->muro && !estorba(m, e)))
 			continue;
 		celdas_huella(m, e->x, e->y, (int)lado_huella(m, e->type_id), desde, hasta);
 		if (e->muro)
@@ -3264,7 +3355,7 @@ ee_sk_entity *quien_se_mueve(ee_sk_match *m, int team, const int *sel, size_t i)
 		return NULL;
 	e = &m->entities[sel[i]];
 	return e->alive && e->team == team && !e->building && !ee_sk_aboard(e) &&
-		!sin_combustible(e) ? e : NULL;
+		!sin_combustible(e) && obedece(m, e) ? e : NULL;
 }
 
 static void marcha(ee_sk_match *m, int team, const int *sel, size_t n, float x, float y, int modo)
@@ -3412,26 +3503,28 @@ static int fuente_con_sitio(const ee_sk_match *m, int team, int source)
 		ee_sk_source_workers(m, source) < ee_sk_source_slots(m, team, source);
 }
 
-/* Fuente del mismo recurso con sitio para `e` mas cercana a (x, y), o -1. */
+/* Fuente de ese recurso, o de cualquiera si es EE_RESOURCE_ALL, con sitio para `e` y la mas
+ * cercana a (x, y); o -1. */
 static int otra_fuente(const ee_sk_match *m, const ee_sk_entity *e, uint32_t resource_type,
 		float x, float y)
 {
 	const ee_economy_object *o = ee_economy_get(m->economy, e->type_id);
 	float radio = clase_de(m, e) == EE_ANDA_MAR ? EE_SK_RADIO_PESCA : EE_SK_RADIO_OTRA;
 	float mejor_d = radio * radio;
-	int mejor = -1;
-	size_t i;
+	int mejor = -1, i;
+	fuentes_zona cerca = fuentes_en(m, x - radio, y - radio, x + radio, y + radio);
 
-	for (i = 0; i < m->n_sources; i++) {
+	while ((i = fuentes_sigue(&cerca)) >= 0) {
 		const ee_sk_source *s = &m->sources[i];
 		float dx = s->x - x, dy = s->y - y, d2 = dx * dx + dy * dy;
 
-		if (d2 >= mejor_d || s->resource_type != resource_type || !(s->remaining > 0.0f) ||
-			!ee_economy_can_gather(o, ee_economy_get(m->economy, s->object_id),
+		if (d2 > mejor_d || (d2 == mejor_d && (mejor < 0 || i > mejor)) ||
+			(resource_type != EE_RESOURCE_ALL && s->resource_type != resource_type) ||
+			!(s->remaining > 0.0f) || !ee_economy_can_gather(o, ee_economy_get(m->economy, s->object_id),
 				m->epoch[e->team]) || !llega_a_fuente(m, e, s) ||
-			!fuente_con_sitio(m, e->team, (int)i))
+			!fuente_con_sitio(m, e->team, i))
 			continue;
-		mejor = (int)i;
+		mejor = i;
 		mejor_d = d2;
 	}
 	return mejor;
@@ -3523,7 +3616,7 @@ void ee_sk_order_gather(ee_sk_match *m, int team, const int *sel, size_t n, int 
 		if (sel[i] < 0 || (size_t)sel[i] >= m->n_entities)
 			continue;
 		e = &m->entities[sel[i]];
-		if (!e->alive || e->team != team || e->building || e->aire || ee_sk_aboard(e))
+		if (!e->alive || e->team != team || e->building || e->aire || ee_sk_aboard(e) || !obedece(m, e))
 			continue;
 		/* los que no caben van a otra igual que haya cerca */
 		if (m->economy && !fuente_con_sitio(m, team, source))
@@ -3553,7 +3646,7 @@ void ee_sk_order_attack(ee_sk_match *m, int team, const int *sel, size_t n, int 
 		if (sel[i] < 0 || (size_t)sel[i] >= m->n_entities)
 			continue;
 		e = &m->entities[sel[i]];
-		if (!e->alive || e->team != team || e->building || sin_combustible(e) ||
+		if (!e->alive || e->team != team || e->building || sin_combustible(e) || !obedece(m, e) ||
 			es_religioso(m, e->type_id) ||
 			(ee_sk_is_priest(m, e->type_id) && !es_cruzado(m, e->type_id)) ||
 			!ee_sk_can_hit(m, e, &m->entities[target]))
@@ -3807,7 +3900,8 @@ int ee_sk_plane_class(const ee_sk_match *m, uint32_t type_id)
 
 	if (!o || o->air != EE_AIR_PLANE)
 		return -1;
-	return o->family == 42 ? EE_SK_AIRE_NUCLEAR : o->family == 20 ? EE_SK_AIRE_BOMBARDERO :
+	return o->family == 42 ? EE_SK_AIRE_NUCLEAR :
+		o->family == 20 || ee_avion_b_normal(type_id) ? EE_SK_AIRE_BOMBARDERO :
 		EE_SK_AIRE_CAZA;
 }
 
@@ -3987,6 +4081,14 @@ int ee_sk_order_air_rally(ee_sk_match *m, int team, const int *sel, size_t n, in
 #define EE_SK_ALCANCE_AEREO 4.0f
 
 /* Por cuanto se multiplica el dano de `e` contra `o`; 0 si no puede atacarlo. */
+float ee_sk_attack_factor(const ee_economy_db *db, const ee_economy_object *a,
+		const ee_economy_object *b)
+{
+	float veces = ee_economy_multiplier(db, a, b);
+
+	return a && a->id == EE_SK_TEMPESTAD_ID ? fminf(veces, EE_SK_TEMPESTAD_VECES) : veces;
+}
+
 static float multiplicador(const ee_sk_match *m, const ee_sk_entity *e, const ee_sk_entity *o)
 {
 	const ee_economy_db *db = m->economy;
@@ -3999,7 +4101,7 @@ static float multiplicador(const ee_sk_match *m, const ee_sk_entity *e, const ee
 	if (o->aire == EE_AIR_PLANE && o->altura <= 0.0f)
 		return o->base >= 0 ? 0.0f : 1.0f; /* en el hangar no se le alcanza */
 	if (db && db->multipliers && a && b)
-		return ee_economy_multiplier(db, a, b);
+		return ee_sk_attack_factor(db, a, b);
 	if (o->altura < 0.5f)
 		return 1.0f;
 	rule = ee_sk_rule_of(m, e->type_id);
@@ -4008,6 +4110,8 @@ static float multiplicador(const ee_sk_match *m, const ee_sk_entity *e, const ee
 
 int ee_sk_can_hit(const ee_sk_match *m, const ee_sk_entity *e, const ee_sk_entity *o)
 {
+	if (m && (o->marcas & (EE_SK_MARCA_CONGELADA | EE_SK_MARCA_ADORNO)))
+		return 0;
 	return m && lo_conoce(m, e->team, o) && multiplicador(m, e, o) > 0.0f;
 }
 
@@ -4151,9 +4255,11 @@ int ee_sk_research_state(const ee_sk_match *m, int team, uint32_t tech_id)
 			return EE_SK_TECH_EN_COLA;
 	if (edificio_que_investiga(m, team, node) < 0)
 		return EE_SK_TECH_SIN_EDIFICIO;
-	if (!ee_tech_available_in_epoch(node, m->epoch[team]))
+	if (!ee_tech_available_in_epoch(node, m->epoch[team]) &&
+		guion_tecnologia(m, team, tech_id) != EE_SG_TEC_DADA)
 		return EE_SK_TECH_EPOCA;
 	if (!ee_sk_research_open(m, team, tech_id) || (node->requires_tech != 0 &&
+		guion_tecnologia(m, team, tech_id) != EE_SG_TEC_DADA &&
 		!ee_sk_research_done(m, team, node->requires_tech)))
 		return EE_SK_TECH_REQUISITO;
 	if (m->research_len[team] >= EE_SK_RESEARCH_QUEUE)
@@ -4826,8 +4932,8 @@ static int pisa_agua(const ee_sk_match *m, const ee_sk_footprint *h)
 	return 0;
 }
 
-/* 1 si el centro de alguna celda de la huella cae en el espacio. */
-static int pisa_espacio(const ee_sk_match *m, const ee_sk_footprint *h)
+/* 1 si el centro de alguna celda de la huella cae en ese suelo. */
+static int pisa_suelo(const ee_sk_match *m, const ee_sk_footprint *h, int cual)
 {
 	int na = (int)(2.0f * h->medio_a / EE_SK_CELDA_JUEGO + 0.5f);
 	int nb = (int)(2.0f * h->medio_b / EE_SK_CELDA_JUEGO + 0.5f), i, j;
@@ -4838,7 +4944,7 @@ static int pisa_espacio(const ee_sk_match *m, const ee_sk_footprint *h)
 			float b = h->medio_b * ((2.0f * (float)j + 1.0f) / (float)nb - 1.0f);
 
 			if (m->suelo(m->suelo_datos, limita(h->x + a * h->eje_x - b * h->eje_y, m->width),
-				limita(h->y + a * h->eje_y + b * h->eje_x, m->height)) == EE_SK_SUELO_ESPACIO)
+				limita(h->y + a * h->eje_y + b * h->eje_x, m->height)) == cual)
 				return 1;
 		}
 	return 0;
@@ -4886,7 +4992,8 @@ static int estado_orilla(const ee_sk_match *m, uint32_t type_id, const ee_sk_foo
 				return EE_SK_OBRA_SIN_BORDE;
 			if (suya && !vacio && (espacio || !hay_agua(m, x, y)))
 				return espacio ? EE_SK_OBRA_SOBRE_ESPACIO : EE_SK_OBRA_SIN_ORILLA;
-			tierra |= !suya && !espacio && !hay_agua(m, x, y);
+			tierra |= !suya && !espacio && !hay_agua(m, x, y) &&
+				(!m->suelo || m->suelo(m->suelo_datos, x, y) != EE_SK_SUELO_RISCO);
 		}
 	return tierra ? EE_SK_OBRA_OK : vacio ? EE_SK_OBRA_SIN_BORDE : EE_SK_OBRA_SIN_ORILLA;
 }
@@ -4901,7 +5008,7 @@ int ee_sk_site_state(const ee_sk_match *m, const ee_sk_footprint *h, int *estorb
  * los que se prueban: en los mapas grandes hay decenas de miles de arboles. */
 typedef struct {
 	size_t *edificios, *fuentes;
-	size_t n_edificios, n_fuentes;
+	size_t n_edificios, n_fuentes, caben;
 } cerca_de;
 
 /* Lo mismo que descarta ee_sk_footprint_overlap por estar lejos, con `mas` celdas de sobra. */
@@ -4915,26 +5022,34 @@ static int al_alcance(const ee_sk_footprint *a, const ee_sk_footprint *b, float 
 
 static void mira_alrededor(const ee_sk_match *m, const ee_sk_footprint *h, float mas, cerca_de *c)
 {
+	float lejos = mas + h->medio_a + h->medio_b + fuentes_medio(m);
+	fuentes_zona zona = fuentes_en(m, h->x - lejos, h->y - lejos, h->x + lejos, h->y + lejos);
 	ee_sk_footprint otra;
 	size_t i;
+	int k;
 
-	c->n_edificios = c->n_fuentes = 0;
-	c->edificios = (size_t *)ee_malloc((m->n_entities + m->n_sources + 1) * sizeof *c->edificios);
+	c->n_edificios = c->n_fuentes = c->caben = 0;
+	c->fuentes = NULL;
+	c->edificios = (size_t *)ee_malloc((m->n_entities + 1) * sizeof *c->edificios);
 	for (i = 0; i < m->n_entities; i++) {
-		if (!m->entities[i].alive || !m->entities[i].building)
+		if (!m->entities[i].alive || !m->entities[i].building || m->entities[i].ausente > 0.0f)
 			continue;
 		ee_sk_footprint_of(m, &m->entities[i], &otra);
 		if (al_alcance(h, &otra, mas))
 			c->edificios[c->n_edificios++] = i;
 	}
-	c->fuentes = c->edificios + c->n_edificios;
-	for (i = 0; i < m->n_sources; i++) {
-		if (!(m->sources[i].remaining > 0.0f))
+	while ((k = fuentes_sigue(&zona)) >= 0) {
+		if (!(m->sources[k].remaining > 0.0f))
 			continue;
-		ee_sk_footprint_at(m, m->sources[i].object_id, m->sources[i].x, m->sources[i].y,
+		ee_sk_footprint_at(m, m->sources[k].object_id, m->sources[k].x, m->sources[k].y,
 			0.0f, 0.0f, &otra);
-		if (al_alcance(h, &otra, mas))
-			c->fuentes[c->n_fuentes++] = i;
+		if (!al_alcance(h, &otra, mas))
+			continue;
+		if (c->n_fuentes == c->caben) {
+			c->caben = c->caben ? 2 * c->caben : 256;
+			c->fuentes = (size_t *)ee_realloc(c->fuentes, c->caben * sizeof *c->fuentes);
+		}
+		c->fuentes[c->n_fuentes++] = (size_t)k;
 	}
 }
 
@@ -4943,7 +5058,9 @@ static int estado_entre(const ee_sk_match *m, uint32_t type_id, const ee_sk_foot
 		const cerca_de *cerca, int *estorbo)
 {
 	size_t n_entidades = cerca ? cerca->n_edificios : m->n_entities, i, k;
-	size_t n_fuentes = cerca ? cerca->n_fuentes : m->n_sources;
+	float lejos = h->medio_a + h->medio_b + fuentes_medio(m);
+	int tapa = -1, f;
+	fuentes_zona zona;
 	ee_sk_footprint otra;
 
 	if (estorbo)
@@ -4958,8 +5075,10 @@ static int estado_entre(const ee_sk_match *m, uint32_t type_id, const ee_sk_foot
 	} else {
 		if (m->relieve && pisa_agua(m, h))
 			return EE_SK_OBRA_SOBRE_AGUA;
-		if (m->suelo && pisa_espacio(m, h))
+		if (m->suelo && pisa_suelo(m, h, EE_SK_SUELO_ESPACIO))
 			return EE_SK_OBRA_SOBRE_ESPACIO;
+		if (m->suelo && pisa_suelo(m, h, EE_SK_SUELO_RISCO))
+			return EE_SK_OBRA_SOBRE_RISCO;
 	}
 	for (k = 0; k < n_entidades; k++) {
 		i = cerca ? cerca->edificios[k] : k;
@@ -4972,19 +5091,24 @@ static int estado_entre(const ee_sk_match *m, uint32_t type_id, const ee_sk_foot
 			return EE_SK_OBRA_SOBRE_EDIFICIO;
 		}
 	}
-	for (k = 0; k < n_fuentes; k++) {
-		i = cerca ? cerca->fuentes[k] : k;
-		if (!(m->sources[i].remaining > 0.0f))
+	if (!cerca)
+		zona = fuentes_en(m, h->x - lejos, h->y - lejos, h->x + lejos, h->y + lejos);
+	for (k = 0;; k++) {
+		f = !cerca ? fuentes_sigue(&zona) : k < cerca->n_fuentes ? (int)cerca->fuentes[k] : -1;
+		if (f < 0)
+			break;
+		if (!(m->sources[f].remaining > 0.0f) || (tapa >= 0 && f > tapa))
 			continue;
-		ee_sk_footprint_at(m, m->sources[i].object_id, m->sources[i].x, m->sources[i].y,
+		ee_sk_footprint_at(m, m->sources[f].object_id, m->sources[f].x, m->sources[f].y,
 			0.0f, 0.0f, &otra);
-		if (ee_sk_footprint_overlap(h, &otra)) {
-			if (estorbo)
-				*estorbo = (int)i;
-			return EE_SK_OBRA_SOBRE_RECURSO;
-		}
+		if (!ee_sk_footprint_overlap(h, &otra))
+			continue;
+		tapa = f; /* de las que estorban, la primera del mapa */
+		if (!estorbo)
+			break;
+		*estorbo = f;
 	}
-	return EE_SK_OBRA_OK;
+	return tapa >= 0 ? EE_SK_OBRA_SOBRE_RECURSO : EE_SK_OBRA_OK;
 }
 
 int estado_sitio(const ee_sk_match *m, uint32_t type_id, const ee_sk_footprint *h, int *estorbo)
@@ -5029,6 +5153,7 @@ int busca_sitio(const ee_sk_match *m, uint32_t type_id, int margen, int radio,
 				hecho = 0;
 			}
 	free(cerca.edificios);
+	free(cerca.fuentes);
 	return hecho;
 }
 
@@ -5076,6 +5201,26 @@ void ee_sk_site_dir(const ee_sk_match *m, uint32_t type_id, float x, float y,
 	*dir_y = rumbos[k][1];
 }
 
+/* El manual dice que el centro de ciudad no se levanta desde cero, pero dos misiones de la campana
+ * de aprendizaje mandan levantar un capitolio: son las que no traen ninguno y no tienen retirada su
+ * fila del arbol. Que solo se pueda sin capitolio ni centro de ciudad es una suposicion. */
+int ee_sk_can_found(const ee_sk_match *m, int team)
+{
+	size_t i;
+
+	if (!m || !m->guion || !nodo_tech(m, EE_SK_CAPITAL_ID) ||
+		!ee_sk_available(m, team, EE_SK_CAPITAL_ID))
+		return 0;
+	for (i = 0; i < m->n_entities; i++) {
+		const ee_sk_entity *e = &m->entities[i];
+
+		if (e->alive && e->team == team && (e->type_id == EE_SK_CAPITAL_ID ||
+			e->type_id == EE_SK_TOWN_CENTER_ID))
+			return 0;
+	}
+	return 1;
+}
+
 int ee_sk_build_state(const ee_sk_match *m, int team, uint32_t type_id, float x, float y,
 		int *estorbo)
 {
@@ -5086,7 +5231,7 @@ int ee_sk_build_state(const ee_sk_match *m, int team, uint32_t type_id, float x,
 	if (estorbo)
 		*estorbo = -1;
 	if (!m || team < 0 || team >= m->n_jugadores || !rule || !rule->building ||
-		rule->build_time <= 0.0f)
+		(rule->build_time <= 0.0f && !(type_id == EE_SK_CAPITAL_ID && ee_sk_can_found(m, team))))
 		return EE_SK_OBRA_NO_CONSTRUIBLE;
 	if (!ee_sk_available(m, team, type_id))
 		return EE_SK_OBRA_NO_DISPONIBLE;
@@ -5750,6 +5895,13 @@ float distancia(const ee_sk_match *m, const ee_sk_entity *e, int indice)
 	return sqrtf(dx * dx + dy * dy);
 }
 
+/* 1 si uno de los dos es un animal al que el guion ha mandado atacar, y el otro no es del mundo. */
+static int fiera(const ee_sk_match *m, const ee_sk_entity *e, const ee_sk_entity *o)
+{
+	return m->guion && (e->team == m->guion->mundo) != (o->team == m->guion->mundo) &&
+		((e->marcas | o->marcas) & EE_SK_MARCA_HOSTIL) && ee_sk_enemigos(m, e->team, o->team);
+}
+
 /* Se queda con el enemigo `i` si esta mas cerca; a igualdad, el de menor indice. Los que
  * estan a mas de `libre` solo valen si puede llegar hasta ellos. */
 static void mira_enemigo(const ee_sk_match *m, const ee_sk_entity *e, int i, int con_murallas,
@@ -5758,7 +5910,7 @@ static void mira_enemigo(const ee_sk_match *m, const ee_sk_entity *e, int i, int
 	const ee_sk_entity *o = &m->entities[i];
 	float d;
 
-	if (!o->alive || !es_rival(m, e->team, o->team) || (o->muro && !con_murallas))
+	if (!o->alive || (!es_rival(m, e->team, o->team) && !fiera(m, e, o)) || (o->muro && !con_murallas))
 		return;
 	d = distancia(m, e, i);
 	if ((d < *mejor_d || (d == *mejor_d && i < *mejor)) && ee_sk_can_hit(m, e, o) &&
@@ -5796,7 +5948,7 @@ int enemigo_mas_cercano(const ee_sk_match *m, const ee_sk_entity *e, float alcan
 					continue;
 				for (i = cx - r; i <= cx + r; i += salto)
 					for (k = 0; i >= 0 && i < x->columnas && k < m->n_jugadores; k++)
-						if (es_rival(m, e->team, k))
+						if (es_rival(m, e->team, k) || (m->guion && k != e->team))
 							mira_casilla(m, e, x->cabeza[k][j * x->columnas + i],
 								con_murallas, libre, &mejor, &mejor_d);
 			}
@@ -5841,15 +5993,37 @@ static void pierde_base(ee_sk_match *m, int base)
 }
 
 /* Otro capitolio terminado del equipo, o -1. */
+/* Lo que hace de capital cuando cae: otro capitolio; si no hay, un centro de ciudad; y si
+ * tampoco, un puerto o un astillero. -1 si no queda nada de eso terminado. */
 static int otra_capital(const ee_sk_match *m, int team)
 {
-	size_t i;
+	static const uint32_t valen[] = {
+		EE_SK_CAPITAL_ID, EE_SK_TOWN_CENTER_ID, EE_SK_DOCK_ID, EE_SK_SHIPYARD_ID
+	};
+	size_t i, k, mejor = sizeof valen / sizeof valen[0];
+	int cual = -1;
 
-	for (i = 0; i < m->n_entities; i++)
-		if (m->entities[i].alive && m->entities[i].team == team &&
-			m->entities[i].type_id == EE_SK_CAPITAL_ID && !m->entities[i].under_construction)
-			return (int)i;
-	return -1;
+	for (i = 0; i < m->n_entities && mejor; i++) {
+		const ee_sk_entity *e = &m->entities[i];
+
+		if (!e->alive || !e->building || e->team != team || e->under_construction)
+			continue;
+		for (k = 0; k < mejor; k++)
+			if (e->type_id == valen[k]) {
+				mejor = k;
+				cual = (int)i;
+			}
+	}
+	return cual;
+}
+
+/* Un capitolio nuevo es la capital si el equipo no tenia, o si hacia de ella otro edificio. */
+static void estrena_capitolio(ee_sk_match *m, int indice)
+{
+	int *capital = &m->capital[m->entities[indice].team];
+
+	if (*capital < 0 || m->entities[*capital].type_id != EE_SK_CAPITAL_ID)
+		*capital = indice;
 }
 
 static void dana_entidad(ee_sk_match *m, int indice, float cantidad)
@@ -5883,7 +6057,17 @@ static void dana_entidad(ee_sk_match *m, int indice, float cantidad)
 	}
 }
 
-/* Con `aguanta`, la moral le quita parte. */
+/* La parte de un golpe que para el blindaje de un portaaviones. */
+float ee_sk_plating(const ee_sk_match *m, int team, uint32_t type_id)
+{
+	const ee_economy_object *o = m && m->economy ? ee_economy_get(m->economy, type_id) : NULL;
+
+	return !o || !(o->plating > 0.0f) ? 0.0f : fminf(o->plating * (1.0f +
+		parte_mejorada(m, team, type_id, EE_MEJORA_BLINDAJE) +
+		ee_sk_civ_part(m, team, type_id, EE_CIV_ARMADURA)), EE_BLINDAJE_TOPE);
+}
+
+/* Con `aguanta`, la moral y el blindaje le quitan parte. */
 static void dana_con(ee_sk_match *m, int indice, float cantidad, int aguanta)
 {
 	ee_sk_entity *o;
@@ -5891,7 +6075,8 @@ static void dana_con(ee_sk_match *m, int indice, float cantidad, int aguanta)
 	if (indice < 0 || (size_t)indice >= m->n_entities)
 		return;
 	o = &m->entities[indice];
-	if (!o->alive || o->ausente > 0.0f)
+	if (!o->alive || o->ausente > 0.0f || (m->guion && (m->guion->cine ||
+		(o->marcas & (EE_SK_MARCA_CONGELADA | EE_SK_MARCA_ADORNO)))))
 		return;
 	m->golpes[o->team]++;
 	m->golpe_en[o->team] = o->type_id;
@@ -5919,6 +6104,8 @@ static void dana_con(ee_sk_match *m, int indice, float cantidad, int aguanta)
 		o->escudo_resto -= para;
 		cantidad -= para;
 	}
+	if (aguanta)
+		cantidad *= 1.0f - ee_sk_plating(m, o->team, o->type_id);
 	/* la moral es aguante: con cuatro puntos hace falta un 40 % mas de dano */
 	dana_entidad(m, indice, aguanta ? cantidad / (1.0f + EE_SK_MORAL_AGUANTE *
 		(float)ee_sk_morale(m, indice)) : cantidad);
@@ -6018,7 +6205,7 @@ void cambia_de_dueno(ee_sk_match *m, int indice, int team)
 	e->poder = 0.0f;
 	e->predica_a = e->propia = e->calamidad = 0;
 	e->predica_va = e->concentra = 0.0f;
-	e->escudo = e->escudo_resto = e->pulso = e->camuflado = e->quieto = 0.0f;
+	e->escudo = e->escudo_resto = e->pulso = e->camuflado = e->quieto = e->sin_salto = 0.0f;
 	e->fanatico = 0.0f;
 	e->fuego = e->fuego_golpe = 0.0f;
 	e->fuego_de = e->fuego_ajeno = 0;
@@ -6094,43 +6281,52 @@ static int muralla_en(ee_sk_match *m, int team, int cx, int cy)
 
 typedef struct {
 	ee_sk_match *m;
-	int team;     /* de quien son las murallas que paran el tiro */
+	int team;     /* el que dispara */
+	int contra;   /* y a quien */
 	int objetivo; /* al que se dispara: ese no se para a si mismo */
 	int muro;     /* la que lo ha parado */
 } tiro;
 
+/* 1 si las murallas de `team` paran lo que tira t->team: las de sus enemigos. */
+static int le_para(const tiro *t, int team)
+{
+	return team != t->team && (team == t->contra || ee_sk_enemigos(t->m, t->team, team));
+}
+
 static int para_el_tiro(void *datos, int cx, int cy)
 {
 	tiro *t = (tiro *)datos;
-	int tipo, celda = ee_paths_cell(t->m->caminos, (float)cx + 0.5f, (float)cy + 0.5f);
+	int k, tipo, celda = ee_paths_cell(t->m->caminos, (float)cx + 0.5f, (float)cy + 0.5f);
 
 	if (celda < 0)
 		return 0;
 	tipo = ee_paths_type(t->m->caminos, celda);
-	if (tipo != EE_PASO_MURO && tipo != EE_PASO_PUERTA + t->team)
+	if (tipo < EE_PASO_MURO || tipo >= EE_PASO_EDIFICIO)
 		return 0;
-	t->muro = muralla_en(t->m, t->team, cx, cy);
+	/* una muralla no dice en el mapa de quien es; una puerta, si */
+	for (k = 0; k < t->m->n_jugadores && t->muro < 0; k++)
+		if (le_para(t, k) && (tipo == EE_PASO_MURO || tipo == EE_PASO_PUERTA + k))
+			t->muro = muralla_en(t->m, k, cx, cy);
 	if (t->muro >= 0 && (t->muro == t->objetivo || (tipo != EE_PASO_MURO &&
 		t->m->entities[t->muro].abertura > 0.5f)))
 		t->muro = -1;
 	return t->muro >= 0;
 }
 
-/* Muralla enemiga que para el tiro de `e` contra `objetivo`, o -1. Las propias no estorban:
- * se tira desde detras de ellas. Una puerta abierta deja pasar por el hueco. */
-static int muralla_por_medio(ee_sk_match *m, const ee_sk_entity *e, int objetivo)
+/* Muralla enemiga que hay entre `e` y `objetivo`, o -1. Las propias y las de los aliados no
+ * estorban: se tira desde detras de ellas. Una puerta abierta deja pasar por el hueco. */
+static int muralla_entre(ee_sk_match *m, const ee_sk_entity *e, int objetivo)
 {
 	const ee_sk_entity *o = &m->entities[objetivo];
 	float a0, b0, a1, b1;
 	int cx, cy;
 	tiro t;
 
-	if (!m->economy || !m->caminos || !m->indice || !cuantos(m, LISTA_MUROS) || o->muro ||
-		!ee_tiro_rasante(ee_economy_get(m->economy, e->type_id),
-			ee_economy_get(m->economy, o->type_id)))
+	if (!m->economy || !m->caminos || !m->indice || !cuantos(m, LISTA_MUROS) || o->muro)
 		return -1;
 	t.m = m;
-	t.team = o->team;
+	t.team = e->team;
+	t.contra = o->team;
 	t.objetivo = objetivo;
 	t.muro = -1;
 	al_marco(m, e->x, e->y, &a0, &b0);
@@ -6138,46 +6334,153 @@ static int muralla_por_medio(ee_sk_match *m, const ee_sk_entity *e, int objetivo
 	return ee_tiro_cortado(a0, b0, a1, b1, para_el_tiro, &t, &cx, &cy) ? t.muro : -1;
 }
 
-/* 1 si lo que tira es una bomba atomica, que no distingue de bandos. */
-static int es_atomico(const ee_sk_entity *e)
+/* La que para su tiro, si va recto; o -1. */
+static int muralla_por_medio(ee_sk_match *m, const ee_sk_entity *e, int objetivo)
 {
-	return e->type_id == EE_SK_B29_ID || e->type_id == EE_SK_B52_ID || e->type_id == EE_SK_TITAN_ID;
+	return m->economy && ee_tiro_rasante(ee_economy_get(m->economy, e->type_id),
+		ee_economy_get(m->economy, m->entities[objetivo].type_id)) ? muralla_entre(m, e, objetivo) : -1;
 }
+
+/* El alcance de `e` contra `objetivo`, que esta a `d`: a quien tira por encima de una muralla
+ * enemiga le llega EE_TIRO_ENCIMA menos. De mas lejos solo se mira con orden de atacar, para
+ * acercarse a la muralla. */
+static float alcance_contra(ee_sk_match *m, const ee_sk_entity *e, int objetivo, float range, float d)
+{
+	float menos = range - EE_TIRO_ENCIMA * EE_SK_CELDA_JUEGO;
+
+	return (d <= range || e->state == EE_SK_ATTACK) && d > menos && m->economy &&
+		ee_tiro_por_encima(ee_economy_get(m->economy, e->type_id),
+			ee_economy_get(m->economy, m->entities[objetivo].type_id)) &&
+		muralla_entre(m, e, objetivo) >= 0 ? menos : range;
+}
+
+/* Con una muralla enemiga por medio, da un paso derecho hacia donde ya llega a tirar por
+ * encima de ella. 0 si algo se lo impide: entonces hay que rodear. */
+static int acerca_a_muralla(ee_sk_match *m, ee_sk_entity *e, int objetivo, float falta, float paso)
+{
+	float dx = m->entities[objetivo].x - e->x, dy = m->entities[objetivo].y - e->y;
+	float d = sqrtf(dx * dx + dy * dy), a0, b0, a1, b1, x, y;
+	int clase = clase_de(m, e);
+
+	falta += 0.05f; /* que no se quede en el borde */
+	if (clase < 0 || !m->caminos || !(d > falta))
+		return 0;
+	x = e->x + dx * falta / d;
+	y = e->y + dy * falta / d;
+	al_marco(m, e->x, e->y, &a0, &b0);
+	al_marco(m, x, y, &a1, &b1);
+	if (!ee_paths_line(m->caminos, clase, a0, b0, a1, b1, NULL))
+		return 0;
+	e->ruta_vale = 0;
+	(void)avanza(m, e, x, y, paso);
+	return 1;
+}
+
+int ee_sk_wall_between(ee_sk_match *m, int quien, int objetivo)
+{
+	if (!m || quien < 0 || objetivo < 0 || (size_t)quien >= m->n_entities ||
+		(size_t)objetivo >= m->n_entities)
+		return -1;
+	return muralla_por_medio(m, &m->entities[quien], objetivo);
+}
+
+/* 1 si lo que tira es una bomba atomica, que no distingue de bandos. */
+static int es_atomico(uint32_t type_id)
+{
+	return type_id == EE_SK_B29_ID || type_id == EE_SK_B52_ID || type_id == EE_SK_TITAN_ID;
+}
+
+int ee_sk_area(const ee_sk_match *m, int team, uint32_t type_id, ee_sk_zona *out)
+{
+	const ee_economy_object *o = m->economy ? ee_economy_get(m->economy, type_id) : NULL;
+
+	out->entero = out->borde = 0.0f;
+	if (!o || !(o->blast_radius > 0.0f))
+		return 0;
+	out->entero = out->borde = o->blast_radius *
+		(1.0f + ee_sk_civ_part(m, team, type_id, EE_CIV_DANO_AREA));
+	if (o->blast_radius >= EE_SK_ZONA_RADIO && o->attack_range >= EE_SK_ZONA_ALCANCE &&
+		o->attack_range <= EE_SK_ZONA_SILO && o->air != EE_AIR_HOVER && !es_atomico(type_id) &&
+		!es_robot(m, type_id))
+		out->borde *= EE_SK_ZONA_BORDE;
+	return 1;
+}
+
+/* De un punto a las paredes de un edificio, 0 dentro, o al centro de lo demas. */
+static float hasta_el_cuerpo(const ee_sk_match *m, const ee_sk_entity *o, float x, float y)
+{
+	ee_sk_footprint h;
+
+	if (!o->building)
+		return sqrtf((o->x - x) * (o->x - x) + (o->y - y) * (o->y - y));
+	ee_sk_footprint_of(m, o, &h);
+	return ee_misil_a_la_huella(x, y, h.x, h.y, h.eje_x, h.eje_y, h.medio_a, h.medio_b);
+}
+
+static float entre(float v, float tope)
+{
+	return v < -tope ? -tope : v > tope ? tope : v;
+}
+
+/* Donde estalla lo que tira `e` contra `o`: en su sitio o, si es un edificio, en lo mas
+ * cercano de sus paredes, que es donde estan los que lo defienden. */
+static void punto_de_impacto(const ee_sk_match *m, const ee_sk_entity *e, const ee_sk_entity *o,
+		float *x, float *y)
+{
+	ee_sk_footprint h;
+	float dx, dy, a, b;
+
+	*x = o->x;
+	*y = o->y;
+	if (!o->building)
+		return;
+	ee_sk_footprint_of(m, o, &h);
+	dx = e->x - h.x;
+	dy = e->y - h.y;
+	a = entre(dx * h.eje_x + dy * h.eje_y, h.medio_a);
+	b = entre(dy * h.eje_x - dx * h.eje_y, h.medio_b);
+	*x = h.x + a * h.eje_x - b * h.eje_y;
+	*y = h.y + a * h.eje_y + b * h.eje_x;
+}
+
+/* Por encima del medio lado de cualquier edificio. */
+#define ZONA_EDIFICIOS 8.0f
 
 /* `e` dispara durante `dt` con `attack` de dano por segundo. Si hay una muralla por medio,
  * el golpe se lo lleva ella. */
 void dispara(ee_sk_match *m, ee_sk_entity *e, int objetivo, float attack, float dt)
 {
-	const ee_economy_object *a = m->economy ? ee_economy_get(m->economy, e->type_id) : NULL;
-	float radio = a ? a->blast_radius * EE_SK_CELDA_JUEGO : 0.0f;
-	float x = m->entities[objetivo].x, y = m->entities[objetivo].y;
+	ee_sk_zona zona;
+	float radio, borde, x, y;
 	int puerta = m->entities[objetivo].grupo, equipo = m->entities[objetivo].team;
 	int en_vuelo = m->entities[objetivo].altura >= 0.5f;
-	int atomica = es_atomico(e), k;
+	int atomica = es_atomico(e->type_id), estalla = ee_sk_area(m, e->team, e->type_id, &zona), k;
 	size_t i, n;
 	int *lista;
 
-	radio *= 1.0f + ee_sk_civ_part(m, e->team, e->type_id, EE_CIV_DANO_AREA);
+	radio = zona.entero * EE_SK_CELDA_JUEGO;
+	borde = zona.borde * EE_SK_CELDA_JUEGO;
+	punto_de_impacto(m, e, &m->entities[objetivo], &x, &y);
 	attack *= civ_cuesta_abajo(m, e, &m->entities[objetivo]);
 	if (e->fanatico > 0.0f)
 		attack *= 1.0f + EE_SK_FANATICO_DANO;
 	delata(m, e, equipo);
 	prende(m, e, objetivo);
 	dana(m, objetivo, attack * efecto_golpe(m, e, &m->entities[objetivo]) * dt);
-	if (!(radio > 0.0f))
+	if (!estalla)
 		return;
-	/* la explosion alcanza a los demas enemigos de alrededor y, si es atomica, a todos */
+	/* la explosion alcanza a los demas enemigos de alrededor, tambien a los edificios desde sus
+	 * paredes, y si es atomica, a todos */
 	for (k = 0; k < m->n_jugadores; k++) {
 		if (!atomica && !ee_sk_enemigos(m, e->team, k))
 			continue;
-		n = los_de_alrededor(m, k, x, y, radio, &lista);
+		n = los_de_alrededor(m, k, x, y, borde + ZONA_EDIFICIOS, &lista);
 		for (i = 0; i < n; i++) {
 			int quien = lista[i];
 			const ee_sk_entity *o = &m->entities[quien];
-			float dx = o->x - x, dy = o->y - y;
+			float d;
 
-			if (!o->alive || quien == objetivo || o == e ||
-				dx * dx + dy * dy > radio * radio)
+			if (!o->alive || quien == objetivo || o == e)
 				continue;
 			/* lo que estalla en tierra no llega a los que vuelan, ni al reves */
 			if ((o->altura >= 0.5f) != en_vuelo)
@@ -6186,7 +6489,11 @@ void dispara(ee_sk_match *m, ee_sk_entity *e, int objetivo, float attack, float 
 			if (o->grupo && ((o->grupo == puerta && o->team == equipo) ||
 				o->puerta != EE_PUERTA_CELDAS / 2 + 1))
 				continue;
-			dana(m, quien, attack * efecto_golpe(m, e, o) * dt);
+			d = hasta_el_cuerpo(m, o, x, y);
+			if (d > radio && d >= borde)
+				continue;
+			dana(m, quien, attack * efecto_golpe(m, e, o) * dt *
+				(d > radio ? (borde - d) / (borde - radio) : 1.0f));
 		}
 	}
 }
@@ -6385,15 +6692,26 @@ void mejora_edificio(ee_sk_match *m, int indice, uint32_t type_id)
 	e->hp += stats.hp - e->max_hp;
 	e->max_hp = stats.hp;
 	m->estorbos_cambio = 1;
-	if (type_id == EE_SK_CAPITAL_ID && m->capital[e->team] < 0)
-		m->capital[e->team] = indice;
+	if (type_id == EE_SK_CAPITAL_ID)
+		estrena_capitolio(m, indice);
+}
+
+/* Pasa al siguiente si ya no cabe nadie mas y el guion no se lo tiene quitado al jugador. */
+void mejora_si_lleno(ee_sk_match *m, int indice)
+{
+	const ee_sk_entity *e = &m->entities[indice];
+	uint32_t siguiente = edificio_mejorado(e->type_id);
+	const ee_tech_node *fila = siguiente ? nodo_tech(m, siguiente) : NULL;
+
+	if (siguiente && !e->under_construction && !ee_sk_populate_room(m, indice) &&
+		!(fila && guion_tecnologia(m, e->team, fila->tech_id) == EE_SG_TEC_QUITADA))
+		mejora_edificio(m, indice, siguiente);
 }
 
 /* Un ciudadano camino del edificio que va a poblar: al llegar, entra y desaparece. */
 static void puebla(ee_sk_match *m, ee_sk_entity *e, float speed, float dt)
 {
 	int edificio = e->build_site;
-	uint32_t siguiente;
 
 	if (ee_sk_populate_room(m, edificio) <= 0 || m->entities[edificio].team != e->team) {
 		e->state = EE_SK_IDLE;
@@ -6414,9 +6732,7 @@ static void puebla(ee_sk_match *m, ee_sk_entity *e, float speed, float dt)
 		m->stock[e->team][e->carga_tipo] += e->carga;
 	derriba(e);
 	m->entities[edificio].dentro++;
-	siguiente = edificio_mejorado(m->entities[edificio].type_id);
-	if (siguiente && !ee_sk_populate_room(m, edificio))
-		mejora_edificio(m, edificio, siguiente);
+	mejora_si_lleno(m, edificio);
 }
 
 /* Lleva la carga al deposito mas cercano y, al dejarla, vuelve a la fuente. Sin
@@ -6435,6 +6751,7 @@ static void lleva_carga(ee_sk_match *m, ee_sk_entity *e, float speed, float dt)
 
 		m->stock[e->team][e->carga_tipo] += da;
 		m->recogido[e->team] += da;
+		guion_recoge(m, e->team, e->carga_tipo, da);
 	}
 	e->carga = 0.0f;
 	e->de_vuelta = 0;
@@ -6531,11 +6848,21 @@ static void avanza_obra(ee_sk_match *m, ee_sk_entity *s, float dt)
 			m->construidos[s->team]++;
 		if (s->hp < s->max_hp)
 			s->hp = s->max_hp;
+		if (s->type_id == EE_SK_CAPITAL_ID)
+			estrena_capitolio(m, (int)(s - m->entities));
 		return;
 	}
 	esperado = vida_de_obra(s);
 	if (s->hp < esperado)
 		s->hp = esperado;
+}
+
+void cuenta_para_la_epoca(ee_sk_match *m, const ee_sk_entity *e)
+{
+	const ee_economy_object *o = m->economy ? ee_economy_get(m->economy, e->type_id) : NULL;
+
+	if (e->building && !e->under_construction && !e->muro && ee_epoca_cuenta(e->type_id, o ? o->family : 0))
+		m->edificios_nuevos[e->team]++;
 }
 
 /* Trabajo de un obrero en el sitio `sitio`: una puerta avanza entera. */
@@ -6551,12 +6878,7 @@ static void construye(ee_sk_match *m, int sitio, float dt)
 			avanza_obra(m, &m->entities[cual(m, LISTA_MUROS, i)], dt);
 	/* lo terminado empieza a cortar el paso */
 	if (!m->entities[sitio].under_construction) {
-		const ee_economy_object *o = m->economy ?
-			ee_economy_get(m->economy, m->entities[sitio].type_id) : NULL;
-
-		if (!m->entities[sitio].muro &&
-			ee_epoca_cuenta(m->entities[sitio].type_id, o ? o->family : 0))
-			m->edificios_nuevos[equipo]++;
+		cuenta_para_la_epoca(m, &m->entities[sitio]);
 		m->estorbos_cambio = 1;
 		if (m->entities[sitio].muro)
 			m->muros_cambio = 1;
@@ -6566,7 +6888,8 @@ static void construye(ee_sk_match *m, int sitio, float dt)
 }
 
 /* El obrero acaba con su obra. Si era una muralla sigue con el tramo pendiente
- * mas cercano, si era una granja se queda a trabajarla, y si no, esta libre. */
+ * mas cercano, si era una granja se queda a trabajarla, si era un asentamiento recoge lo que
+ * tenga mas cerca, y si no, esta libre. */
 static void acaba_obra(ee_sk_match *m, ee_sk_entity *e)
 {
 	int hecha = e->build_site, sigue = -1;
@@ -6585,6 +6908,13 @@ static void acaba_obra(ee_sk_match *m, ee_sk_entity *e)
 			ee_economy_get(m->economy, EE_SK_FARM_ID), m->epoch[e->team]) &&
 		fuente_con_sitio(m, e->team, m->entities[hecha].source))
 		asigna_fuente(m, e, m->entities[hecha].source);
+	else if (hecha >= 0 && (size_t)hecha < m->n_entities &&
+		m->entities[hecha].type_id == EE_SK_SETTLEMENT_ID && m->entities[hecha].team == e->team &&
+		m->economy) {
+		sigue = otra_fuente(m, e, EE_RESOURCE_ALL, m->entities[hecha].x, m->entities[hecha].y);
+		if (sigue >= 0)
+			asigna_fuente(m, e, sigue);
+	}
 }
 
 /* ------------------------------------------------------------------ vuelo */
@@ -6612,16 +6942,24 @@ static void acerca(float *v, float destino, float paso)
 		*v = *v - paso > destino ? *v - paso : destino;
 }
 
-/* Cuanto mas cerrado vira un avion que va a donde le mandan o a aterrizar que uno que ataca,
- * que gira lo que dicen sus datos. Propio: con esos, un bombardero necesita 17 celdas. */
-#define EE_SK_VIRAJE 2.0f
+/* Cuanto mas cerrado vira un avion de lo que dicen sus datos, y cuanto al atacar, que va mas
+ * recto. Propios: con los datos, un bombardero necesita 17 celdas para dar la vuelta. */
+#define EE_SK_VIRAJE 2.6f
+#define EE_SK_VIRAJE_ATAQUE 2.2f
+/* La parte de su velocidad que pierde del todo inclinado: asi vira aun mas cerrado. */
+#define EE_SK_FRENA_AL_VIRAR 0.2f
+/* Hasta cuantos segundos por delante apunta a otro que vuela. */
+#define EE_SK_ADELANTA 1.5f
 
-/* Lo que gira por segundo, en radianes. */
-static float giro_de(const ee_sk_match *m, const ee_sk_entity *e)
+/* Lo que gira por segundo, en radianes, volando a `speed`: con mejoras de velocidad vira mas
+ * deprisa, para que la vuelta no se abra. */
+static float giro_de(const ee_sk_match *m, const ee_sk_entity *e, float speed)
 {
 	const ee_economy_object *o = m->economy ? ee_economy_get(m->economy, e->type_id) : NULL;
+	float suya = o ? o->velocity * EE_SK_VELOCIDAD : 0.0f;
 
-	return o && o->turn_rate > 0.0f ? o->turn_rate : 0.8f;
+	return (o && o->turn_rate > 0.0f ? o->turn_rate : 0.8f) *
+		(suya > 0.0f && speed > suya ? speed / suya : 1.0f);
 }
 
 /* Avanza un paso y gira hacia la direccion unitaria (dx, dy), como mucho `paso` radianes. */
@@ -6646,6 +6984,7 @@ static void vira(ee_sk_match *m, ee_sk_entity *e, float dx, float dy, float paso
 		alabeo = lado >= 0.0f ? -1.0f : 1.0f;
 	}
 	acerca(&e->alabeo, alabeo, 2.0f * dt);
+	speed *= 1.0f - EE_SK_FRENA_AL_VIRAR * fabsf(e->alabeo);
 	e->x = limita(e->x + e->dir_x * speed * dt, (float)m->width);
 	e->y = limita(e->y + e->dir_y * speed * dt, (float)m->height);
 	e->moving = 1;
@@ -6655,7 +6994,7 @@ static void vira(ee_sk_match *m, ee_sk_entity *e, float dx, float dy, float paso
  * distintos segun su puesto, para que no vayan unos encima de otros. */
 static float radio_de_espera(const ee_sk_match *m, const ee_sk_entity *e, float speed)
 {
-	return 1.1f * speed / (EE_SK_VIRAJE * giro_de(m, e)) * (1.0f + 0.15f * (float)(e->puesto % 4));
+	return 1.1f * speed / (EE_SK_VIRAJE * giro_de(m, e, speed)) * (1.0f + 0.15f * (float)(e->puesto % 4));
 }
 
 /* Un paso hacia su destino: de lejos va derecho y, a menos de dos radios, se va poniendo de lado
@@ -6685,7 +7024,8 @@ static int vuela_en_espera(ee_sk_match *m, ee_sk_entity *e, float speed, float d
 		q = sqrtf(1.0f - p * p);
 		if (e->dir_x * dy - e->dir_y * dx < 0.0f)
 			q = -q; /* por el lado al que ya lo tiene */
-		vira(m, e, p * dx + q * dy, p * dy - q * dx, EE_SK_VIRAJE * giro_de(m, e) * dt, speed, dt);
+		vira(m, e, p * dx + q * dy, p * dy - q * dx, EE_SK_VIRAJE * giro_de(m, e, speed) * dt, speed,
+			dt);
 	} else {
 		vira(m, e, e->dir_x, e->dir_y, 1.0f, speed, dt);
 	}
@@ -6699,7 +7039,7 @@ static int vuela_en_espera(ee_sk_match *m, ee_sk_entity *e, float speed, float d
 static void vuela(ee_sk_match *m, ee_sk_entity *e, float tx, float ty, float speed, float viraje,
 		float dt)
 {
-	float giro = viraje * giro_de(m, e);
+	float giro = viraje * giro_de(m, e, speed);
 	float dx = tx - e->x, dy = ty - e->y, d = sqrtf(dx * dx + dy * dy);
 	float radio = speed / giro;
 	int en_el_borde = e->x <= 0.0f || e->y <= 0.0f || e->x >= m->width || e->y >= m->height;
@@ -6744,6 +7084,8 @@ static int listo_en_tierra(ee_sk_match *m, ee_sk_entity *e, float deposito, floa
 	if (e->combustible < deposito)
 		return 0;
 	e->combustible = deposito;
+	if (ee_avion_b_normal(e->type_id))
+		e->bombas = EE_AVION_B_BOMBAS;
 	return e->hp >= e->max_hp;
 }
 
@@ -6772,6 +7114,40 @@ static int toma_la_pista(ee_sk_match *m, const ee_sk_entity *e, int baja)
 	return 1;
 }
 
+/* Un avion con bombas de verdad las suelta de una en una; los demas disparan sin parar. */
+static void dispara_avion(ee_sk_match *m, ee_sk_entity *e, int objetivo, float attack, float dt)
+{
+	const ee_economy_object *o;
+
+	if (!ee_avion_b_normal(e->type_id)) {
+		dispara(m, e, objetivo, attack, dt);
+		return;
+	}
+	o = ee_economy_get(m->economy, e->type_id);
+	if (e->bombas <= 0 || e->recarga > 0.0f || !o)
+		return;
+	e->bombas--;
+	e->recarga = o->attack_period;
+	dispara(m, e, objetivo, attack, o->attack_period); /* el golpe entero */
+}
+
+/* A donde apunta para atacar: a otro que vuela, un poco por delante. */
+static void punto_de_mira(const ee_sk_match *m, const ee_sk_entity *e, int objetivo, float speed,
+		float d, float *x, float *y)
+{
+	const ee_sk_entity *o = &m->entities[objetivo];
+	const ee_economy_object *b = m->economy ? ee_economy_get(m->economy, o->type_id) : NULL;
+	float antes;
+
+	*x = o->x;
+	*y = o->y;
+	if (!b || !o->moving || o->altura < 0.5f || !(speed > 0.0f))
+		return;
+	antes = fminf(d / speed, EE_SK_ADELANTA) * b->velocity * EE_SK_VELOCIDAD;
+	*x = limita(*x + o->dir_x * antes, (float)m->width);
+	*y = limita(*y + o->dir_y * antes, (float)m->height);
+}
+
 /* Un avion solo esta parado cuando esta posado: en el aire ataca a pasadas, da
  * vueltas en su destino y, cuando se le acaba el combustible, vuelve a su
  * aeropuerto. Si se lo han destruido y no hay otro con sitio, se estrella; el que
@@ -6780,8 +7156,10 @@ static void actualiza_avion(ee_sk_match *m, ee_sk_entity *e, float speed, float 
 		float range, float deposito, float dt)
 {
 	float dx, dy, d = 0.0f;
-	int objetivo = -1;
+	int objetivo = -1, de_bombas = ee_avion_b_normal(e->type_id) != 0;
 
+	if (de_bombas && e->recarga > 0.0f)
+		e->recarga = e->recarga > dt ? e->recarga - dt : 0.0f;
 	if (e->state != EE_SK_LAND || e->altura <= 0.0f)
 		e->pista = e->espera_pista = 0.0f;
 	if (e->altura <= 0.0f) {
@@ -6835,6 +7213,14 @@ static void actualiza_avion(ee_sk_match *m, ee_sk_entity *e, float speed, float 
 			}
 			e->pendiente = objetivo_ataque;
 		}
+	}
+	if (de_bombas && e->bombas <= 0 && e->base != -1 && e->state != EE_SK_LAND &&
+		(e->state != EE_SK_MOVE || e->modo != EE_SK_MODO_DERECHO)) {
+		/* sin bombas vuelve a por mas y luego sigue con lo suyo */
+		int sigue = e->state == EE_SK_ATTACK && !vigila(e) ? e->target : e->pendiente;
+
+		if (vuelve_solo(m, e))
+			e->pendiente = sigue;
 	}
 	if (e->state == EE_SK_IDLE) {
 		/* se quedo sin orden en el aire */
@@ -6904,8 +7290,9 @@ static void actualiza_avion(ee_sk_match *m, ee_sk_entity *e, float speed, float 
 			return;
 		}
 		if (d <= range)
-			dispara(m, e, objetivo, attack, dt);
-		vuela(m, e, m->entities[objetivo].x, m->entities[objetivo].y, speed, 1.0f, dt);
+			dispara_avion(m, e, objetivo, attack, dt);
+		punto_de_mira(m, e, objetivo, speed, d, &dx, &dy);
+		vuela(m, e, dx, dy, speed, EE_SK_VIRAJE_ATAQUE, dt);
 		return;
 	}
 	if (attack > 0.0f && e->modo != EE_SK_MODO_DERECHO && e->modo != EE_SK_MODO_EXPLORA &&
@@ -6941,10 +7328,10 @@ static void actualiza_avion(ee_sk_match *m, ee_sk_entity *e, float speed, float 
 		sigue_la_marcha(e);
 	}
 	/* de camino o de patrulla: dispara a lo que le quede a tiro */
-	if (attack > 0.0f) {
+	if (attack > 0.0f && (!de_bombas || e->modo != EE_SK_MODO_DERECHO)) {
 		objetivo = enemigo_mas_cercano(m, e, range, range, 0, &d);
 		if (objetivo >= 0)
-			dispara(m, e, objetivo, attack, dt);
+			dispara_avion(m, e, objetivo, attack, dt);
 	}
 }
 
@@ -6956,7 +7343,8 @@ static int taller_cerca(const ee_sk_match *m, const ee_sk_entity *e)
 		size_t quien = cual(m, LISTA_EDIFICIOS, i);
 		float dx = m->entities[quien].x - e->x, dy = m->entities[quien].y - e->y;
 
-		if (es_base(m, (int)quien, e->team) &&
+		if ((m->entities[quien].team == e->team || ee_sk_aliados(m, m->entities[quien].team, e->team)) &&
+			es_base(m, (int)quien, m->entities[quien].team) &&
 			dx * dx + dy * dy <= EE_SK_TALLER * EE_SK_TALLER)
 			return 1;
 	}
@@ -7015,7 +7403,27 @@ static void va_al_herido(ee_sk_match *m, ee_sk_entity *e, const ee_sk_heal *c, i
 	}
 }
 
-/* Los hospitales curan a todos los que tienen alrededor y los medicos, al herido mas
+/* Un edificio que cura atiende a todos los suyos que tiene alrededor y a los de sus aliados
+ * (regla propia). */
+static void cura_alrededor(ee_sk_match *m, const ee_sk_entity *e, const ee_sk_heal *c, float radio)
+{
+	int team, *lista;
+	size_t k, n;
+
+	for (team = 0; team < m->n_jugadores; team++) {
+		if (team != e->team && !ee_sk_aliados(m, e->team, team))
+			continue;
+		n = los_de_alrededor(m, team, e->x, e->y, radio, &lista);
+		for (k = 0; k < n; k++) {
+			ee_sk_entity *o = &m->entities[lista[k]];
+
+			if (o != e && es_paciente(m, o, c->conjunto) && c->ritmo > o->cura)
+				o->cura = c->ritmo;
+		}
+	}
+}
+
+/* Los hospitales curan a todos los que tienen alrededor y los medicos, al herido suyo mas
  * cercano. Si a uno lo atienden varios cuenta el que mas cura (suposicion). */
 static void cura(ee_sk_match *m, float dt)
 {
@@ -7040,6 +7448,10 @@ static void cura(ee_sk_match *m, float dt)
 		radio = ee_sk_heal_radius(m, e->team, e->type_id, e->building);
 		if (!(radio > 0.0f) || !ee_sk_heals(m, e->team, e->type_id, &c))
 			continue;
+		if (!c.de_uno_en_uno) {
+			cura_alrededor(m, e, &c, radio);
+			continue;
+		}
 		n = los_de_alrededor(m, e->team, e->x, e->y, radio, &lista);
 		for (k = 0; k < n; k++) {
 			ee_sk_entity *o = &m->entities[lista[k]];
@@ -7047,17 +7459,14 @@ static void cura(ee_sk_match *m, float dt)
 
 			if (o == e || !es_paciente(m, o, c.conjunto))
 				continue;
-			if (!c.de_uno_en_uno) {
-				if (c.ritmo > o->cura)
-					o->cura = c.ritmo;
-			} else if (mejor < 0 || d < mejor_d) {
+			if (mejor < 0 || d < mejor_d) {
 				mejor = lista[k];
 				mejor_d = d;
 			}
 		}
 		if (mejor >= 0 && c.ritmo > m->entities[mejor].cura)
 			m->entities[mejor].cura = c.ritmo;
-		if (c.de_uno_en_uno && heridos[e->team])
+		if (heridos[e->team])
 			va_al_herido(m, e, &c, mejor);
 		else if (e->state == EE_SK_MOVE && e->modo == EE_SK_MODO_CURA)
 			acaba_marcha(e);
@@ -7191,7 +7600,10 @@ static int repara_edificio(ee_sk_match *m, int edificio, float dt)
 /* A quien ataca una unidad parada, segun su actitud, o -1. */
 static int objetivo_en_reposo(ee_sk_match *m, ee_sk_entity *e, float range, float *d)
 {
-	int o = enemigo_mas_cercano(m, e, e->actitud == EE_SK_MANTIENE ? range : EE_SK_AGGRO, range, 0, d);
+	/* en las misiones hay vecinos de otros bandos entre los que se pasa: los ciudadanos no empiezan
+	 * una pelea si no se les manda */
+	int o = e->marcas & EE_SK_MARCA_QUIETA || (m->guion && ee_sk_is_builder(m, e)) ? -1 :
+		enemigo_mas_cercano(m, e, e->actitud == EE_SK_MANTIENE ? range : EE_SK_AGGRO, range, 0, d);
 
 	if (o < 0)
 		return -1;
@@ -7229,9 +7641,11 @@ static void vuelve_a_su_puesto(ee_sk_match *m, ee_sk_entity *e, float speed, flo
 static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 {
 	ee_sk_stats stats;
-	float speed, attack, range, d = 0.0f;
+	float speed, attack, range, d = 0.0f, busca;
 	int objetivo = -1, lanzador;
 
+	if (m->guion && guion_ocupa(m, e))
+		return;
 	if (ee_sk_aboard(e)) {
 		e->moving = 0;
 		if (e->a_bordo > 0)
@@ -7242,6 +7656,8 @@ static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 	speed = stats.speed;
 	attack = stats.attack;
 	range = stats.range;
+	/* en una mision nadie cruza el mapa a buscar al siguiente */
+	busca = m->guion ? fmaxf(EE_SK_AGGRO, range) : 1.0e30f;
 	e->moving = 0;
 	if (e->modo == EE_SK_MODO_ESCOLTA || e->modo == EE_SK_MODO_EXPLORA)
 		marcha_sin_fin(m, e);
@@ -7262,7 +7678,7 @@ static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 		/* una obra sin terminar no dispara */
 		if (attack > 0.0f && !e->under_construction && !ee_sk_disabled(e)) {
 			objetivo = enemigo_mas_cercano(m, e, range, range, 0, &d);
-			if (objetivo >= 0) {
+			if (objetivo >= 0 && d <= alcance_contra(m, e, objetivo, range, d)) {
 				int muro = muralla_por_medio(m, e, objetivo);
 
 				dispara(m, e, muro >= 0 ? muro : objetivo, attack, dt);
@@ -7273,6 +7689,7 @@ static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 
 			m->stock[e->team][EE_RESOURCE_FOOD] += da;
 			m->recogido[e->team] += da;
+			guion_recoge(m, e->team, EE_RESOURCE_FOOD, da);
 		}
 		if (e->type_id == EE_SK_TELEPORTER_ID && !e->under_construction && !ee_sk_disabled(e))
 			recarga_teletransportador(e, dt);
@@ -7369,9 +7786,9 @@ static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 					d = distancia(m, e, objetivo);
 				else
 					objetivo = e->actitud != EE_SK_AGRESIVO ? -1 :
-						enemigo_mas_cercano(m, e, 1.0e30f, range, 0, &d);
+						enemigo_mas_cercano(m, e, busca, range, 0, &d);
 				if (objetivo < 0 && e->actitud == EE_SK_AGRESIVO)
-					objetivo = enemigo_mas_cercano(m, e, 1.0e30f, range, 1, &d);
+					objetivo = enemigo_mas_cercano(m, e, busca, range, 1, &d);
 				e->target = objetivo;
 				if (objetivo < 0)
 					e->state = EE_SK_IDLE;
@@ -7386,6 +7803,19 @@ static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 		}
 		/* con una orden de movimiento la orden manda: no se busca enemigo, y
 		 * antes de este cambio la orden se cancelaba si no habia ninguno a tiro */
+		if (objetivo >= 0 && !lanzador) {
+			float llega = alcance_contra(m, e, objetivo, range, d);
+
+			if (llega < range && d > llega && e->state == EE_SK_IDLE) {
+				/* no le llega por encima de la muralla, y en reposo no se va a rodearla */
+				e->target = -1;
+				return;
+			}
+			if (llega < range && d > llega && e->state == EE_SK_ATTACK &&
+				acerca_a_muralla(m, e, objetivo, d - llega, speed * dt))
+				return;
+			range = llega;
+		}
 		if (objetivo >= 0) {
 			int muro = d <= range && !lanzador ? muralla_por_medio(m, e, objetivo) : -1;
 
@@ -7405,9 +7835,10 @@ static void actualiza_entidad(ee_sk_match *m, ee_sk_entity *e, float dt)
 				m->entities[objetivo].building ? objetivo : -1,
 				muro >= 0 ? 0 : celdas_a_tiro(range), e->state == EE_SK_ATTACK, speed * dt);
 
-			if (muro >= 0 && (paso == EE_SK_PASO_NO || e->ruta_clase == EE_ANDA_ASALTO) &&
+			if (muro >= 0 && (paso != EE_SK_PASO_SIGUE || e->ruta_clase == EE_ANDA_ASALTO) &&
 				ee_sk_can_hit(m, e, &m->entities[muro])) {
-				/* no hay por donde rodearla: la echa abajo desde donde esta */
+				/* no hay por donde rodearla, o ya esta en el sitio mas cercano al que se
+				 * puede ir y sigue por medio: la echa abajo desde donde esta */
 				e->pendiente = objetivo;
 				e->target = muro;
 				return;
@@ -7905,6 +8336,7 @@ void ee_sk_update(ee_sk_match *m, float dt)
 		ee_sk_walls_refresh(m);
 	else if (m->estorbos_cambio || !m->caminos)
 		rehace_caminos(m);
+	fuentes_al_dia(m);
 	/* el historial de capital se mide antes de mover nada: asi un equipo que
 	 * la tiene al empezar la cuenta como suya aunque caiga en este paso */
 	for (team = 0; team < m->n_jugadores; team++)
@@ -7922,8 +8354,13 @@ void ee_sk_update(ee_sk_match *m, float dt)
 	if (ee_alianzas_paso(&m->alianzas, dt))
 		ee_sk_relaciones(m);
 	for (team = 0; team < m->n_jugadores && !m->result && !m->ia_parada; team++)
-		if (m->ia[team].automatico && !ee_sk_eliminado(m, team))
+		if (m->ia[team].automatico && !ee_sk_eliminado(m, team)) {
+			if (m->guion)
+				m->guion->piensa = 1;
 			ia_piensa(m, team, dt);
+			if (m->guion)
+				m->guion->piensa = 0;
+		}
 	for (team = 0; team < m->n_jugadores; team++) {
 		int r;
 
@@ -7935,7 +8372,7 @@ void ee_sk_update(ee_sk_match *m, float dt)
 		/* racion provisional de la capital, solo de los recursos que el mapa no
 		 * trae (ver EE_SK_SUPPLY_*): en los mapas de tutorial, que solo tienen
 		 * madera, evita que la partida se bloquee */
-		if (tiene_capital(m, team))
+		if (!m->guion && tiene_capital(m, team))
 			for (r = EE_RESOURCE_FOOD; r <= EE_RESOURCE_IRON; r++)
 				if (!(m->source_mask & (1u << r)))
 					m->stock[team][r] +=
@@ -7967,6 +8404,10 @@ void ee_sk_update(ee_sk_match *m, float dt)
 	niebla_paso(m, dt);
 	m->indice->activo = 0;
 	apunta_historia(m);
+	if (m->guion) { /* quien gana y quien pierde lo dice el */
+		guion_paso(m, dt);
+		return;
+	}
 	if (m->result)
 		return;
 	for (i = 0; i < m->n_entities; i++) {
@@ -7986,8 +8427,11 @@ void ee_sk_update(ee_sk_match *m, float dt)
 			vivos[team] = en_pie[team];
 	}
 	/* un jugador cae cuando se queda sin unidades y sin donde entrenarlas, o cuando pierde la
-	 * capital que llego a tener; el que el escenario deja sin capital aguanta mientras
+	 * capital que llego a tener y no le queda ni centro de ciudad ni puerto; el que el escenario deja sin capital aguanta mientras
 	 * le queden unidades */
+	for (team = 0; team < m->n_jugadores; team++)
+		if (m->tuvo_capital[team] && !tiene_capital(m, team))
+			m->capital[team] = otra_capital(m, team);
 	for (team = 0; team < m->n_jugadores; team++)
 		if (m->alianzas.estado[team] == EE_JUG_EN_JUEGO &&
 			(!vivos[team] || (m->tuvo_capital[team] && !tiene_capital(m, team))))
@@ -8001,4 +8445,77 @@ void ee_sk_update(ee_sk_match *m, float dt)
 	else if (m->alianzas.estado[0] == EE_JUG_ELIMINADO &&
 		!(m->alianzas.aliados[0] & m->alianzas.en_juego))
 		m->result = -1;
+}
+
+void pon_en_su_sitio(ee_sk_match *m, int indice)
+{
+	if (!m->caminos || m->estorbos_cambio)
+		rehace_caminos(m);
+	sale_a_terreno_libre(m, &m->entities[indice], 0);
+}
+
+void retira_entidad(ee_sk_match *m, int indice, int muere)
+{
+	ee_sk_entity *e = &m->entities[indice];
+	int team = e->team, a_bordo = e->a_bordo;
+	uint32_t perdidas = m->perdidas[team], derribados = m->derribados[team];
+	size_t i;
+
+	if (!e->alive)
+		return;
+	if (e->grupo) { /* las celdas de una puerta, juntas */
+		int grupo = e->grupo;
+
+		for (i = 0; i < m->n_entities; i++)
+			if (de_la_puerta(&m->entities[i], team, grupo))
+				dana_entidad(m, (int)i, m->entities[i].hp + 1.0f);
+	} else {
+		dana_entidad(m, indice, e->hp + 1.0f);
+	}
+	if (a_bordo > 0) {
+		ee_sk_entity *t = &m->entities[a_bordo - 1];
+
+		t->dentro -= poblacion_de(m, e->type_id);
+		if (t->dentro < 0)
+			t->dentro = 0;
+		e->a_bordo = 0;
+	}
+	if (!muere) {
+		m->perdidas[team] = perdidas;
+		m->derribados[team] = derribados;
+	}
+}
+
+int mete_en(ee_sk_match *m, int indice, int donde)
+{
+	ee_sk_entity *e = &m->entities[indice], *t = &m->entities[donde];
+
+	if (indice == donde || !e->alive || !t->alive || e->team != t->team || e->building)
+		return 0;
+	if (e->aire == EE_AIR_PLANE) {
+		if (!es_base(m, donde, e->team) || !asigna_base(m, e, donde))
+			return 0;
+		e->altura = 0.0f;
+		sitio_puesto(m, e, &e->x, &e->y);
+		e->goal_x = e->x;
+		e->goal_y = e->y;
+		return 1;
+	}
+	if (t->a_bordo > 0 || ee_sk_transport_slots(m, t) < t->dentro + poblacion_de(m, e->type_id))
+		return 0;
+	e->a_bordo = donde + 1;
+	e->state = EE_SK_ABOARD;
+	e->ronda_va = ++t->dentro; /* salen en el orden contrario */
+	t->dentro += poblacion_de(m, e->type_id) - 1;
+	e->x = e->goal_x = t->x;
+	e->y = e->goal_y = t->y;
+	return 1;
+}
+
+void olvida_tecnologias(ee_sk_match *m, int team)
+{
+	if (m->researched)
+		memset(m->researched + (size_t)team * m->researched_n, 0, m->researched_n);
+	if (m->tablas)
+		memset(m->tablas->bono[team], 0, m->tablas->n_objetos * sizeof **m->tablas->bono);
 }

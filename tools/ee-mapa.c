@@ -23,7 +23,11 @@ static void usage(void)
 	fprintf(stderr,
 		"uso: ee-mapa [--semilla N] [--tamano N] [--bioma N] [--forma N]\n"
 		"             [--jugadores N] [--bandos 1122] [--png SALIDA.png] [--scn SALIDA.scn]\n"
+		"             [--antiguo | --anterior]\n"
 		"     ee-mapa --check [--semillas N] [--completa] [--parte 1..5] [--assets data.ssa]\n"
+		"  --antiguo reparte arboles, recursos y peces como antes de la version 18 de red,\n"
+		"          para comparar con las partidas guardadas de entonces\n"
+		"  --anterior usa el generador de las versiones 18 a 24 de red; tambien con --check\n"
 		"  --png dibuja el mapa desde arriba, con los objetos y los inicios\n"
 		"  --scn lo guarda para ee-play (solo lo que lee este motor)\n"
 		"  --check prueba todas las combinaciones hasta 512 de lado y unas pocas de las\n"
@@ -39,6 +43,8 @@ static void usage(void)
 	fputc('\n', stderr);
 	exit(2);
 }
+
+static int reparto; /* EE_MAPGEN_ACTUAL... */
 
 static uint32_t numero(const char *texto, uint32_t mayor)
 {
@@ -281,6 +287,9 @@ static int dibuja(const lectura *l, const ee_mapgen_config *cual, const char *ru
 					c[n] = (c[n] * (100 - peso) + mar[n] * peso) / 100;
 				}
 			}
+			if (l->tipos[(size_t)j * l->paso + (size_t)ci] & EE_SCN_CORTA)
+				for (n = 0; n < 3; n++)
+					c[n] = c[n] * 3 / 5; /* por ahi no se pasa */
 			punto(&im, i, l->mj - j, c);
 		}
 	for (k = 0; k < l->n_objetos; k++) {
@@ -526,6 +535,7 @@ static int recurso_de(uint32_t id)
 typedef struct {
 	size_t por_recurso[7], peces;
 	size_t cerca[EE_MAPGEN_JUGADORES][7]; /* a RADIO_CERCA o menos de cada inicio */
+	size_t suyos[EE_MAPGEN_JUGADORES][2]; /* mas cerca de el que de nadie: minas y comida, arboles */
 	size_t agua;        /* vertices hundidos */
 	float baja, alta;
 	int unidas;
@@ -535,7 +545,7 @@ typedef struct {
 #define RADIO_LLANO 11
 #define RADIO_CERCA 12
 /* EE_PLAY_MAX_OBJECTS y el tope de ee_scn_get_object_placements. */
-#define MAX_OBJETOS_JUEGO 100000
+#define MAX_OBJETOS_JUEGO EE_SCN_MAX_OBJETOS
 /* Desnivel de una celda por la que se anda. */
 #define PASO_ANDANDO 0.62f
 
@@ -566,13 +576,66 @@ static void recorre(const lectura *l, int i0, int j0, int todo_seco, unsigned ch
 				continue;
 			alturas(l, i, j, &baja, &alta);
 			if (todo_seco ? alta < 0.0f :
-				baja < 0.0f || alta - baja > PASO_ANDANDO || l->ocupada[o])
+				baja < 0.0f || (l->tipos[o] & EE_SCN_CORTA) || alta - baja > PASO_ANDANDO ||
+				l->ocupada[o])
 				continue;
 			visto[o] = 1;
 			pila[n++] = (int32_t)o;
 		}
 	}
 	free(pila);
+}
+
+/* Celdas secas y sin risco desde las que no se llega ni a una base ni al agua. */
+static size_t cuenta_encerradas(const lectura *l, const int *ci, const int *cj, int n)
+{
+	static const int di[4] = { 1, 1, -1, -1 }, dj[4] = { 1, -1, 1, -1 };
+	size_t celdas = l->paso * ((size_t)l->mj + 1), van = 0, k, mal = 0;
+	int32_t *pila = (int32_t *)ee_malloc(celdas * sizeof *pila);
+	unsigned char *visto = (unsigned char *)ee_calloc(celdas, 1);
+	int i, j, d;
+
+	/* al reves: desde las bases y desde todas las orillas a la vez */
+	for (d = 0; d < n; d++) {
+		pila[van] = (int32_t)((size_t)cj[d] * l->paso + (size_t)ci[d]);
+		visto[pila[van++]] = 1;
+	}
+	for (j = 1; j < l->mj; j++)
+		for (i = 2 - (j & 1); i < l->mi; i += 2) {
+			float baja, alta;
+			size_t o = (size_t)j * l->paso + (size_t)i;
+
+			alturas(l, i, j, &baja, &alta);
+			if (baja < 0.0f && !visto[o]) {
+				visto[o] = 1;
+				pila[van++] = (int32_t)o;
+			}
+		}
+	while (van) {
+		int32_t v = pila[--van];
+
+		for (d = 0; d < 4; d++) {
+			size_t o;
+
+			i = v % (int)l->paso + di[d];
+			j = v / (int)l->paso + dj[d];
+			if (i < 1 || j < 1 || i >= l->mi || j >= l->mj)
+				continue;
+			o = (size_t)j * l->paso + (size_t)i;
+			if (visto[o] || (l->tipos[o] & EE_SCN_CORTA))
+				continue;
+			visto[o] = 1;
+			pila[van++] = (int32_t)o;
+		}
+	}
+	for (j = 1; j < l->mj; j++)
+		for (i = 2 - (j & 1); i < l->mi; i += 2) {
+			k = (size_t)j * l->paso + (size_t)i;
+			mal += !visto[k] && !(l->tipos[k] & EE_SCN_CORTA);
+		}
+	free(pila);
+	free(visto);
+	return mal;
 }
 
 /* Bits de agua que tocan a un vertice segun las alturas (docs/FORMATOS.md). */
@@ -604,11 +667,12 @@ static const char *revisa(const ee_scn *s, const ee_mapgen_config *c, resumen *r
 	unsigned char *visto = NULL;
 	ee_sk_match partida;
 	ee_scn_player jugadores[EE_SCN_MAX_PLAYERS];
-	size_t k, seco = 0, mitad[2] = { 0, 0 };
+	size_t k, seco = 0, mitad[2] = { 0, 0 }, encerradas;
 	float salida[EE_MAPGEN_JUGADORES][2];
 	int ci[EE_MAPGEN_JUGADORES], cj[EE_MAPGEN_JUGADORES]; /* sitio de cada inicio en la rejilla */
 	int n = c->jugadores ? c->jugadores : 2;
-	int i, j, e, n_jugadores = 0, isla = c->forma == EE_MAPGEN_ISLAS;
+	int i, j, e, n_jugadores = 0, isla = ee_mapgen_separa(c->forma);
+	int primero = c->antiguo == EE_MAPGEN_PRIMERO;
 
 	memset(r, 0, sizeof *r);
 	r->baja = 1.0e9f;
@@ -645,7 +709,7 @@ static const char *revisa(const ee_scn *s, const ee_mapgen_config *c, resumen *r
 				if (z > r->alta)
 					r->alta = z;
 				r->agua += z < 0.0f;
-				EXIGE((l.tipos[o] >> 8) == bits_de(&l, i, j), "bits de agua o de orilla");
+				EXIGE(((l.tipos[o] & ~EE_SCN_CORTA) >> 8) == bits_de(&l, i, j), "bits de agua o de orilla");
 				if (terrenos)
 					EXIGE(ee_terrain_get(terrenos, tipo), "tipo que no esta en dbterrain.dat");
 				continue;
@@ -666,13 +730,17 @@ static const char *revisa(const ee_scn *s, const ee_mapgen_config *c, resumen *r
 	for (k = 0; k < l.n_objetos; k++) {
 		const ee_scn_object_placement *o = &l.objetos[k];
 		int recurso = recurso_de(o->object_id);
-		float baja, alta, x, y;
+		float baja, alta, x, y, menor = 0.0f;
+		int suyo = 0;
 
 		i = (int)(o->x_raw + o->y_raw) - (int)l.t.height;
 		j = (int)o->y_raw - (int)o->x_raw + (int)l.t.height;
 		EXIGE(i > 0 && j > 0 && i < l.mi && j < l.mj, "objeto fuera del mapa");
 		EXIGE(l.ocupada[(size_t)j * l.paso + (size_t)i] == 1, "dos objetos en una celda");
 		alturas(&l, i, j, &baja, &alta);
+		/* arboles, minas y comida, siempre donde se pueda llegar a ellos */
+		EXIGE(recurso == EE_RESOURCE_NONE || !(l.tipos[(size_t)j * l.paso + (size_t)i] & EE_SCN_CORTA),
+			"recurso en un risco");
 		EXIGE(ee_mapgen_es_marino(o->object_id) ? alta < 0.0f : baja >= 0.0f,
 			"objeto de tierra en el agua o al reves");
 		if (economia) {
@@ -696,17 +764,36 @@ static const char *revisa(const ee_scn *s, const ee_mapgen_config *c, resumen *r
 
 			if (dx * dx + dy * dy <= (float)(RADIO_CERCA * RADIO_CERCA))
 				r->cerca[e][recurso]++;
+			if (!e || dx * dx + dy * dy < menor) {
+				menor = dx * dx + dy * dy;
+				suyo = e;
+			}
 		}
+		r->suyos[suyo][recurso == EE_RESOURCE_WOOD]++;
 	}
 	/* densidad por celda de tierra, hasta el tope de objetos de los mapas mayores,
 	 * que tienen que caber todos en ee-play y en el lector */
 	EXIGE(l.n_objetos <= MAX_OBJETOS_JUEGO, "mas objetos de los que admite ee-play");
-	EXIGE(r->por_recurso[EE_RESOURCE_WOOD] * 50 > seco ||
-		r->por_recurso[EE_RESOURCE_WOOD] > 60000, "pocos arboles");
+	EXIGE(r->por_recurso[EE_RESOURCE_WOOD] * (primero ? 50 : 24) > seco ||
+		r->por_recurso[EE_RESOURCE_WOOD] > (primero ? 60000 : 1000000), "pocos arboles");
+	/* bancos de cuatro o mas; en los lagos y en las bahias estrechas puede no haber sitio */
+	EXIGE(primero || !isla || ee_mapgen_bioma_expansion(c->bioma) ||
+		r->peces * 700 > l.t.n_samples - seco, "pocos peces");
 	for (e = EE_RESOURCE_FOOD; e <= EE_RESOURCE_IRON; e++)
 		EXIGE(e == EE_RESOURCE_WOOD || r->por_recurso[e] * 3000 > seco ||
-			r->por_recurso[e] > 1200, "pocos recursos");
-	EXIGE(mitad[0] * 3 > mitad[1] && mitad[1] * 3 > mitad[0], "recursos mal repartidos");
+			r->por_recurso[e] > (primero ? 1200 : 6000), "pocos recursos");
+	if (n == 2 || c->antiguo) {
+		EXIGE(mitad[0] * 3 > mitad[1] && mitad[1] * 3 > mitad[0], "recursos mal repartidos");
+	} else {
+		/* nadie con menos de la mitad que otro en minas y comida */
+		size_t menos = r->suyos[0][0], mas = menos;
+
+		for (e = 1; e < n; e++) {
+			menos = r->suyos[e][0] < menos ? r->suyos[e][0] : menos;
+			mas = r->suyos[e][0] > mas ? r->suyos[e][0] : mas;
+		}
+		EXIGE(menos * 2 >= mas, "recursos mal repartidos entre jugadores");
+	}
 
 	/* inicios: llanos, secos e iguales */
 	for (e = 0; e < n; e++) {
@@ -754,6 +841,12 @@ static const char *revisa(const ee_scn *s, const ee_mapgen_config *c, resumen *r
 		dx = capital->x - (float)ci[e] * 0.5f;
 		dy = capital->y - (float)cj[e] * 0.5f;
 		EXIGE(dx * dx + dy * dy <= (n > 2 ? 4.0f : 1.0f), "la capital no sale en su sitio");
+	}
+
+	/* nada de tierra encerrada entre riscos: cada trozo tiene una base o da al agua */
+	if (!c->antiguo) {
+		encerradas = cuenta_encerradas(&l, ci, cj, n);
+		EXIGE(!encerradas, "tierra encerrada entre riscos");
 	}
 
 	/* caminos, y que se llegue a los recursos de cada inicio */
@@ -814,14 +907,17 @@ static int toca_probar(const ee_mapgen_config *c)
 /* De tres jugadores a los que caben, por libre y en dos bandos, hasta 280 de lado. */
 static void comprueba_jugadores(uint32_t semillas, unsigned long *mapas, unsigned long *fallos)
 {
-	ee_mapgen_config c = { 0, 0, 0, 0, 0, { 0 } };
+	ee_mapgen_config c = { 0, 0, 0, 0, 0, { 0 }, 0 };
 	uint32_t h = 2166136261u;
 	unsigned long van = 0;
 
+	c.antiguo = reparto;
 	for (c.tamano = 0; ee_mapgen_lado(c.tamano) && ee_mapgen_lado(c.tamano) <= 280; c.tamano++)
 		for (c.forma = 0; ee_mapgen_nombre_forma(c.forma); c.forma++) {
 			int caben = ee_mapgen_caben(c.tamano, c.forma);
 
+			if (reparto && c.forma > EE_MAPGEN_LLANURAS)
+				break;
 			for (c.jugadores = 3; c.jugadores <= caben; c.jugadores++)
 				for (c.semilla = 1; c.semilla <= 2 * semillas; c.semilla++) {
 					const char *fallo;
@@ -870,11 +966,44 @@ static int es_de_la_parte(int parte, int lado)
 	return !parte || parte == (lado <= 200 ? 1 : lado <= 512 ? 2 : lado < 2048 ? 3 : 5);
 }
 
+/* Los mapas de las partidas guardadas de antes no pueden cambiar: se rehacen con la semilla. */
+static unsigned long comprueba_los_de_antes(void)
+{
+	static const uint32_t suma[EE_MAPGEN_LLANURAS + 1][2] = {
+		{ 0x720c93a4u, 0x255f3eacu },
+		{ 0xb1673022u, 0x1897db91u },
+		{ 0x0d62d2e9u, 0x67613b0eu },
+		{ 0x255d7cc7u, 0xdf67f9cfu },
+		{ 0x3d5c8fadu, 0xc291fe8eu }
+	};
+	unsigned long fallos = 0;
+	int forma, k;
+
+	for (forma = 0; forma <= EE_MAPGEN_LLANURAS; forma++)
+		for (k = 0; k < 2; k++) {
+			ee_mapgen_config c = { 5, 1, 0, 0, 3, { 0 }, 0 };
+			ee_scn s;
+
+			c.bioma = c.forma = forma;
+			c.antiguo = k ? EE_MAPGEN_SEGUNDO : EE_MAPGEN_PRIMERO;
+			if (ee_mapgen_crea(&c, &s) != 0) {
+				fallos++;
+				continue;
+			}
+			if (suma_de_control(&s) != suma[forma][k]) {
+				printf("  %s: ya no sale como en las partidas guardadas\n", s.name);
+				fallos++;
+			}
+			ee_scn_free(&s);
+		}
+	return fallos;
+}
+
 static int comprueba_todo(uint32_t semillas, int completa, int parte, const char *datos)
 {
 	ee_terrain_db *terrenos = NULL;
 	ee_economy_db economia;
-	ee_mapgen_config c = { 0, 0, 0, 0, 0, { 0 } };
+	ee_mapgen_config c = { 0, 0, 0, 0, 0, { 0 }, 0 };
 	unsigned long mapas = 0, fallos = 0, vueltas = 0;
 	ee_scn s;
 	resumen r;
@@ -889,6 +1018,7 @@ static int comprueba_todo(uint32_t semillas, int completa, int parte, const char
 			ee_fatal("no se pudieron leer las bases de '%s'", datos);
 		ee_ssa_close(&archivo);
 	}
+	c.antiguo = reparto;
 	for (c.tamano = 0; ee_mapgen_nombre_tamano(c.tamano); c.tamano++) {
 		uint32_t h = 2166136261u;
 		size_t objetos = 0;
@@ -898,7 +1028,8 @@ static int comprueba_todo(uint32_t semillas, int completa, int parte, const char
 		if (!es_de_la_parte(parte, ee_mapgen_lado(c.tamano)))
 			continue;
 
-		for (c.forma = 0; ee_mapgen_nombre_forma(c.forma); c.forma++)
+		for (c.forma = 0; ee_mapgen_nombre_forma(c.forma) &&
+			(!reparto || c.forma <= EE_MAPGEN_LLANURAS); c.forma++)
 			for (c.bioma = 0; ee_mapgen_nombre_bioma(c.bioma); c.bioma++)
 				for (c.semilla = 1; c.semilla <= n; c.semilla++) {
 					const char *fallo;
@@ -947,6 +1078,8 @@ static int comprueba_todo(uint32_t semillas, int completa, int parte, const char
 	}
 	if (!parte || parte == 4)
 		comprueba_jugadores(semillas, &mapas, &fallos);
+	if (!reparto && (!parte || parte == 1))
+		fallos += comprueba_los_de_antes();
 	/* fuera de rango no se crea nada */
 	memset(&c, 0, sizeof c);
 	c.bioma = EE_MAPGEN_BIOMAS;
@@ -1002,13 +1135,16 @@ static void muestra(const ee_scn *s, const ee_mapgen_config *c)
 			(unsigned long)r.cerca[e][EE_RESOURCE_STONE],
 			(unsigned long)r.cerca[e][EE_RESOURCE_GOLD],
 			(unsigned long)r.cerca[e][EE_RESOURCE_IRON]);
+	for (e = 0; e < (c->jugadores ? c->jugadores : 2); e++)
+		printf("  mas cerca del inicio %d que de otro: minas y comida %lu, arboles %lu\n", e + 1,
+			(unsigned long)r.suyos[e][0], (unsigned long)r.suyos[e][1]);
 	if (fallo)
 		ee_fatal("el mapa no cumple: %s", fallo);
 }
 
 int main(int argc, char **argv)
 {
-	ee_mapgen_config c = { 1, 2, EE_MAPGEN_TEMPLADO, EE_MAPGEN_CONTINENTE, 0, { 0 } };
+	ee_mapgen_config c = { 1, 2, EE_MAPGEN_TEMPLADO, EE_MAPGEN_CONTINENTE, 0, { 0 }, 0 };
 	const char *png = NULL, *scn = NULL, *datos = NULL;
 	uint32_t semillas = 2;
 	int check = 0, completa = 0, parte = 0, i;
@@ -1017,6 +1153,14 @@ int main(int argc, char **argv)
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--check")) {
 			check = 1;
+			continue;
+		}
+		if (!strcmp(argv[i], "--antiguo")) {
+			c.antiguo = reparto = EE_MAPGEN_PRIMERO;
+			continue;
+		}
+		if (!strcmp(argv[i], "--anterior")) {
+			c.antiguo = reparto = EE_MAPGEN_SEGUNDO;
 			continue;
 		}
 		if (!strcmp(argv[i], "--completa")) {

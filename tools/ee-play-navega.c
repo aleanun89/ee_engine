@@ -2,6 +2,7 @@
 /* Estela, espuma, balanceo y giros de los barcos (ee-play-navega.h). Las medidas son un
  * ajuste a ojo: en los datos del juego no las hay. */
 #include "ee-play-navega.h"
+#include "ee-play-nuclear.h"
 #include "ee-play-efectos.h"
 #include "ee-play-gpu.h"
 #include "ee-play-hud.h"
@@ -350,6 +351,30 @@ static int a_pixeles(const play_view *v, const float p[3], int *sx, int *sy)
 	*sx = (int)floorf(x);
 	*sy = (int)floorf(y);
 	return 1;
+}
+
+void navega_cuadro(ee_framebuffer *fb, const play_view *v, const float p[4][3], uint32_t color,
+		const float alfa[4])
+{
+	int x[4], y[4], m[4], j;
+
+	if (gpu_en(fb)) {
+		ee_gpu_mancha_degradada(p, color, alfa);
+		return;
+	}
+	for (j = 0; j < 4; j++) {
+		if (!a_pixeles(v, p[j], &x[j], &y[j]))
+			return;
+		m[j] = (int)(alfa[j] * 255.0f);
+	}
+	triangulo(fb, x, y, m, color);
+	x[1] = x[2];
+	y[1] = y[2];
+	m[1] = m[2];
+	x[2] = x[3];
+	y[2] = y[3];
+	m[2] = m[3];
+	triangulo(fb, x, y, m, color);
 }
 
 static void une_filas(ee_framebuffer *fb, const play_view *v, const fila_estela *a, const fila_estela *b)

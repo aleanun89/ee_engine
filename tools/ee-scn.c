@@ -7,6 +7,7 @@
 #include "ee/ee.h"
 #include "ee/escenario.h"
 #include "ee/graphics.h"
+#include "ee/guion.h"
 #include "ee/img.h"
 #include "ee/render.h"
 #include "ee/scn.h"
@@ -27,12 +28,14 @@ static void usage(void)
 		"uso: ee-scn RUTA.scn COMANDO [argumentos]\n"
 		"     ee-scn ARCHIVO.ssa RUTA.scn COMANDO [argumentos]\n"
 		"     ee-scn ARCHIVO.ssa RUTA.scn objetos --assets data.ssa\n"
-		"     ee-scn ARCHIVO.ssa RUTA.scn unidades --assets data.ssa\n"
+		"     ee-scn ARCHIVO.ssa RUTA.scn unidades|disparadores --assets data.ssa\n"
 		"     ee-scn ARCHIVO.ssa RUTA.scn tipos|tiposv --assets data.ssa\n"
 		"     ee-scn RUTA.scn mapa SALIDA.png tipos --assets data.ssa\n"
 		"comandos:\n"
 		"  info                  cabecera, bloques y estructura del terreno\n"
-		"  disparadores          texto imprimible del segundo bloque comprimido\n"
+		"  disparadores          el guion: disparadores, objetos, zonas y textos; con\n"
+		"                        --assets, tambien el nombre de cada clase\n"
+		"  inicio                epocas, recursos y tecnologias con que empieza cada jugador\n"
 		"  alturas               rejilla de vertices (ancho+1 x alto+1), en milesimas\n"
 		"  celdas                rejilla de celdas (ancho x alto), en milesimas\n"
 		"  tipos                 rejilla de tipos de terreno de las celdas\n"
@@ -350,36 +353,67 @@ static void cmd_info(void *data, size_t size, const char *etiqueta)
 	ee_scn_free(&s);
 }
 
-static void cmd_disparadores(void *data, size_t size, const char *etiqueta)
+static const char *nombre_de_objeto(uint32_t id, void *contexto)
+{
+	const ee_economy_object *def = ee_economy_get((const ee_economy_db *)contexto, id);
+
+	return def ? def->name : "?";
+}
+
+/* El guion entero: disparadores, objetos, zonas y textos (include/ee/guion.h). */
+static void cmd_disparadores(void *data, size_t size, const char *etiqueta,
+		ee_economy_db *economia)
 {
 	ee_scn s;
-	const unsigned char *bytes;
-	size_t i, start = 0;
-	int any = 0;
+	ee_guion g;
+	char error[160];
 
 	if (ee_scn_load(data, size, &s) != 0)
 		ee_fatal("'%s' no parece un escenario .scn", etiqueta);
-	if (s.n_blocks < 2)
-		ee_fatal("'%s' no contiene el bloque esperado de disparadores", etiqueta);
-	bytes = (const unsigned char *)s.block[1].data;
-	printf("%s: disparadores (bloque 2, %lu bytes)\n", etiqueta,
-		(unsigned long)s.block[1].size);
-	for (i = 0; i <= s.block[1].size; i++) {
-		int printable = i < s.block[1].size && bytes[i] >= 32 && bytes[i] < 127;
-		if (printable) {
-			if (!start)
-				start = i + 1;
-			continue;
-		}
-		if (start && i + 1 - start >= 4) {
-			printf("  0x%06lx  %.*s\n", (unsigned long)(start - 1),
-				(int)(i + 1 - start), bytes + start - 1);
-			any = 1;
-		}
-		start = 0;
+	switch (ee_guion_de_escenario(&s, &g, error, sizeof error)) {
+	case 1:
+		break;
+	case 0:
+		ee_fatal("'%s' no trae guion", etiqueta);
+		break;
+	default:
+		ee_fatal("'%s': el guion no se entiende: %s", etiqueta, error);
 	}
-	if (!any)
-		printf("%s: no se encontraron cadenas ASCII\n", etiqueta);
+	printf("%s: guion de %lu bytes, leido entero: %u disparadores, %u condiciones, %u efectos, "
+		"%u objetos y %u zonas\n", etiqueta, (unsigned long)g.leidos, (unsigned)g.n_disparadores,
+		(unsigned)g.n_condiciones, (unsigned)g.n_efectos, (unsigned)g.n_objetos, (unsigned)g.n_zonas);
+	ee_guion_vuelca(stdout, &g, economia ? nombre_de_objeto : NULL, economia);
+	ee_guion_libera(&g);
+	ee_scn_free(&s);
+}
+
+/* Con que empieza cada jugador. */
+static void cmd_inicio(void *data, size_t size, const char *etiqueta)
+{
+	ee_scn_inicio *inicio = (ee_scn_inicio *)ee_malloc(EE_SCN_MAX_PLAYERS * sizeof *inicio);
+	ee_scn s;
+	int n = 0, i;
+
+	if (ee_scn_load(data, size, &s) != 0)
+		ee_fatal("'%s' no parece un escenario .scn", etiqueta);
+	if (ee_scn_get_inicio(&s, inicio, EE_SCN_MAX_PLAYERS, &n) != 0)
+		ee_fatal("'%s' no trae el estado inicial de sus jugadores", etiqueta);
+	for (i = 0; i < n; i++) {
+		uint32_t k, hechas = 0, retiradas = 0;
+
+		for (k = 0; k < inicio[i].n_tecnologias; k++) {
+			hechas += (inicio[i].tecnologias[k].marcas & EE_SCN_TEC_HECHA) != 0;
+			retiradas += (inicio[i].tecnologias[k].marcas & EE_SCN_TEC_RETIRADA) != 0;
+		}
+		printf("jugador %u: epoca %u (de %u a %u), comida %u madera %u piedra %u oro %u hierro %u, "
+			"poblacion %+d, %u tecnologias hechas y %u retiradas\n", (unsigned)inicio[i].player,
+			(unsigned)inicio[i].epoca + 1, (unsigned)inicio[i].epoca_inicial + 1,
+			(unsigned)inicio[i].epoca_final + 1, (unsigned)inicio[i].recursos[0],
+			(unsigned)inicio[i].recursos[1], (unsigned)inicio[i].recursos[2],
+			(unsigned)inicio[i].recursos[3], (unsigned)inicio[i].recursos[4],
+			(int)inicio[i].ajuste_poblacion, (unsigned)hechas, (unsigned)retiradas);
+	}
+	free(inicio);
 	ee_scn_free(&s);
 }
 
@@ -1018,7 +1052,7 @@ static void cmd_mapa(void *data, size_t size, const char *etiqueta, const char *
 
 static int es_comando(const char *s)
 {
-	return !strcmp(s, "info") || !strcmp(s, "disparadores") ||
+	return !strcmp(s, "info") || !strcmp(s, "disparadores") || !strcmp(s, "inicio") ||
 		!strcmp(s, "alturas") || !strcmp(s, "celdas") ||
 		!strcmp(s, "tipos") || !strcmp(s, "tiposv") || !strcmp(s, "objetos") ||
 		!strcmp(s, "unidades") || !strcmp(s, "arboles") ||
@@ -1064,9 +1098,9 @@ int main(int argc, char **argv)
 	carga(a1, a2, &data, &size, etiqueta, sizeof etiqueta);
 	if (!strcmp(cmd, "info"))
 		cmd_info(data, size, etiqueta);
-	else if (!strcmp(cmd, "disparadores"))
-		cmd_disparadores(data, size, etiqueta);
-	else if (!strcmp(cmd, "objetos") || !strcmp(cmd, "unidades")) {
+	else if (!strcmp(cmd, "inicio"))
+		cmd_inicio(data, size, etiqueta);
+	else if (!strcmp(cmd, "objetos") || !strcmp(cmd, "unidades") || !strcmp(cmd, "disparadores")) {
 		int es_unidades = !strcmp(cmd, "unidades");
 
 		if (argc - resto == 2 && !strcmp(argv[resto], "--assets"))
@@ -1082,12 +1116,14 @@ int main(int argc, char **argv)
 				ee_fatal("no se pudieron cargar los objetos de '%s'", assets_path);
 			}
 			/* sin dbgraphics.dat se sigue mostrando el inventario, sin modelo */
-			if (!es_unidades && ee_graphics_load(&archive, &graphics) == 0)
+			if (!strcmp(cmd, "objetos") && ee_graphics_load(&archive, &graphics) == 0)
 				has_graphics = 1;
 			ee_ssa_close(&archive);
 			has_economy = 1;
 		}
-		if (es_unidades)
+		if (!strcmp(cmd, "disparadores"))
+			cmd_disparadores(data, size, etiqueta, has_economy ? &economy : NULL);
+		else if (es_unidades)
 			cmd_unidades(data, size, etiqueta, has_economy ? &economy : NULL);
 		else
 			cmd_objetos(data, size, etiqueta, has_economy ? &economy : NULL,

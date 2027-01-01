@@ -396,7 +396,7 @@ static void parte_bloque(ee_paths *p, int bx, int by)
 		int de = p->paso[origen + i / LADO * p->ancho + i % LADO], n_pila = 0, cuantas = 0;
 		int sx = 0, sy = 0, cerca = 0, mejor_d = 0;
 
-		if (etiqueta[i] || de <= EE_PASO_CERRADO || n == MAX_PIEZAS)
+		if (etiqueta[i] || de < EE_PASO_TIERRA || n == MAX_PIEZAS)
 			continue;
 		tipo[n++] = (unsigned char)de;
 		etiqueta[i] = (unsigned char)n;
@@ -615,7 +615,7 @@ int ee_paths_ready(ee_paths *p)
 		int antes = p->pieza[celda] ? b->tipo[p->pieza[celda] - 1] : EE_PASO_CERRADO;
 
 		/* si su pieza es de otro tipo es que ha cambiado */
-		if ((p->paso[celda] < EE_PASO_CERRADO ? EE_PASO_CERRADO : p->paso[celda]) != antes)
+		if ((p->paso[celda] < EE_PASO_TIERRA ? EE_PASO_CERRADO : p->paso[celda]) != antes)
 			b->sucio = 1;
 	}
 	p->n_antiguas = 0;

@@ -1,0 +1,8 @@
+# Crecimiento: el Capitolio, donde no se pide.
+mision 4
+pierde
+hasta d1
+espera 35
+mueve ciudadanos z9
+espera 25
+construye c41 z9 ciudadanos:8

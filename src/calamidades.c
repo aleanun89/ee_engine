@@ -14,8 +14,8 @@
 
 /* Para ajustar aqui. [d]: el numero esta en la fila de dbcalamity.dat, aunque lo que
  * significa se deduce de comparar filas y no esta comprobado con el juego. [p]: VALOR PROPIO.
- * El coste (+220), el conjunto (+224), la duracion (+140) y la forma de apuntar (+136) no
- * estan aqui: se leen de los datos. */
+ * El coste (+220), el conjunto (+224), la duracion (+140) y la forma de apuntar (+136) se
+ * leen de los datos, salvo donde se dice otra cosa. */
 const ee_calamidad_regla ee_calamidades_normal[EE_CAL_TIPOS] = {
 	[EE_CAL_TERREMOTO] = {
 		.suelo = EE_CAL_TIERRA,
@@ -68,7 +68,8 @@ const ee_calamidad_regla ee_calamidades_normal[EE_CAL_TIPOS] = {
 		.radio = 4.0f,                      /* [p] */
 		.instante = 1
 	},
-	[EE_CAL_SALTO] = { .instante = 1 },
+	/* [p] la fila dice 90 s y 35: un solo Hades tenia siempre a siete u ocho fuera */
+	[EE_CAL_SALTO] = { .duracion_ms = 20000, .coste = 60, .instante = 1 },
 	[EE_CAL_TELETRANSPORTE] = { .suelo = EE_CAL_TIERRA, .instante = 1 },
 	[EE_CAL_RESONADOR] = {
 		.suelo = EE_CAL_TIERRA | EE_CAL_AGUA,
@@ -84,6 +85,7 @@ const ee_calamidad_regla ee_calamidades_normal[EE_CAL_TIPOS] = {
 		.velocidad = 1.0f                   /* [p] */
 	},
 	[EE_CAL_VIRUS] = {
+		.duracion_ms = 45000,               /* [p] la fila dice 90000: 1800 de dano a cada robot */
 		.periodo_ms = 3000,                 /* [d] +184 */
 		.dano_min = 60, .dano_max = 60,     /* [d] +180 */
 		.acierto = 1000, .borde = 1.0f,
@@ -155,7 +157,10 @@ static int vale_tipo(int tipo)
 
 float ee_calamidades_coste(const ee_calamidades *c, int tipo)
 {
-	return vale_tipo(tipo) ? (float)c->db->calamidad[tipo].coste : 0.0f;
+	if (!vale_tipo(tipo))
+		return 0.0f;
+	return c->reglas[tipo].coste > 0 ? (float)c->reglas[tipo].coste :
+		(float)c->db->calamidad[tipo].coste;
 }
 
 float ee_calamidades_radio(const ee_calamidades *c, int tipo)
@@ -167,6 +172,11 @@ static int32_t duracion(const ee_calamidades *c, int tipo)
 {
 	return c->reglas[tipo].duracion_ms > 0 ? c->reglas[tipo].duracion_ms :
 		(int32_t)c->db->calamidad[tipo].duracion_ms;
+}
+
+float ee_calamidades_dura(const ee_calamidades *c, int tipo)
+{
+	return vale_tipo(tipo) ? (float)duracion(c, tipo) * 0.001f : 0.0f;
 }
 
 static void anota(ee_calamidades *c, int que, int tipo, float x, float y, float de_x, float de_y)

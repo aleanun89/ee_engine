@@ -22,6 +22,25 @@ static const int repetida[] = { 100, 150, 200 };
 typedef char faltan_pesos_en_mejoras_c[EE_MEJORAS_TOPE - EE_MEJORAS_BASE ==
 	2 * (int)(sizeof pesos / sizeof pesos[0]) && sizeof pesos == sizeof recargos ? 1 : -1];
 
+/* Los portaaviones: los dos del mar, el segundo mas duro, y el del espacio. */
+static const struct {
+	uint32_t objeto;
+	float parte;
+} blindados[] = { { 126u, 0.15f }, { 127u, 0.25f }, { 755u, 0.15f } };
+
+static void pone_blindaje(ee_economy_db *db)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof blindados / sizeof blindados[0]; i++)
+		if (ee_economy_get(db, blindados[i].objeto)) {
+			ee_economy_object *o = &db->objects[blindados[i].objeto];
+
+			o->plating = blindados[i].parte;
+			o->upgrade[EE_MEJORA_BLINDAJE] = o->upgrade_row ? EE_BLINDAJE_PUNTO : 0.0f;
+		}
+}
+
 int ee_mejoras_carga(ee_ssa *archivo, ee_economy_db *db)
 {
 	int cual = ee_ssa_find(archivo, "db/dbupgrade.dat"), k;
@@ -47,7 +66,7 @@ int ee_mejoras_carga(ee_ssa *archivo, ee_economy_db *db)
 		fila = d + 4 + (size_t)o->upgrade_row * FILA;
 		if (ee_u32(fila + FILA_NUMERO) != o->upgrade_row)
 			continue;
-		for (k = 0; k < EE_MEJORA_CUANTAS; k++) {
+		for (k = 0; k <= EE_MEJORA_COMBUSTIBLE; k++) {
 			uint32_t bits = ee_u32(fila + (k == EE_MEJORA_COMBUSTIBLE ? FILA_COMBUSTIBLE :
 				FILA_PARTES + 4u * (uint32_t)k));
 			float parte;
@@ -57,6 +76,7 @@ int ee_mejoras_carga(ee_ssa *archivo, ee_economy_db *db)
 		}
 	}
 	free(datos);
+	pone_blindaje(db);
 	return 0;
 }
 

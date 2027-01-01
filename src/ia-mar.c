@@ -156,10 +156,11 @@ static int conocida(const ee_sk_match *m, int team, const ee_sk_source *s)
 /* 1 si en ese mar hay pesca cerca de (x, y). */
 static int hay_pesca(const ee_sk_match *m, int team, int mar, float x, float y)
 {
-	size_t i;
-	int n = 0;
+	fuentes_zona zona = fuentes_en(m, x - PESCA_CERCA, y - PESCA_CERCA, x + PESCA_CERCA,
+		y + PESCA_CERCA);
+	int n = 0, i;
 
-	for (i = 0; i < m->n_sources; i++) {
+	while ((i = fuentes_sigue(&zona)) >= 0) {
 		const ee_sk_source *s = &m->sources[i];
 		float dx = s->x - x, dy = s->y - y;
 
@@ -503,18 +504,19 @@ static void manda_a_pescar(ee_sk_match *m, int team, int quien)
 	const ee_sk_entity *e = &m->entities[quien];
 	int mar = zona_en(m, ia_medio(m), e->x, e->y), mejor = -1;
 	float mejor_d = 0.0f;
-	size_t i;
+	size_t k;
 
-	for (i = 0; i < m->n_sources; i++) {
+	for (k = 0; m->fuentes && k < m->fuentes->n_peces; k++) {
+		int i = m->fuentes->peces[k];
 		const ee_sk_source *s = &m->sources[i];
 		float dx = s->x - e->x, dy = s->y - e->y, d = dx * dx + dy * dy;
 
 		if (s->object_id != EE_FISH_ID || !(s->remaining > 0.0f) || !conocida(m, team, s) ||
 			(mejor >= 0 && d >= mejor_d) ||
 			zona_en(m, ia_medio(m), s->x, s->y) != mar ||
-			ee_sk_source_workers(m, (int)i) >= ee_sk_source_slots(m, team, (int)i))
+			ee_sk_source_workers(m, i) >= ee_sk_source_slots(m, team, i))
 			continue;
-		mejor = (int)i;
+		mejor = i;
 		mejor_d = d;
 	}
 	if (mejor >= 0)

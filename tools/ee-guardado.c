@@ -78,7 +78,10 @@ static int suelo(const void *datos, float x, float y)
 
 	if (ok && tipo == TIPO_ESPACIO)
 		return EE_SK_SUELO_ESPACIO;
-	return relieve(datos, x, y) < -ORILLA ? EE_SK_SUELO_AGUA : EE_SK_SUELO_TIERRA;
+	if (relieve(datos, x, y) < -ORILLA)
+		return EE_SK_SUELO_AGUA;
+	return ee_scn_type_at((const ee_scn_terrain *)datos, x, y, &ok) & EE_SCN_CORTA ? EE_SK_SUELO_RISCO :
+		EE_SK_SUELO_TIERRA;
 }
 
 static void *lee_todo(const char *ruta, size_t *n)
@@ -1190,6 +1193,15 @@ int main(int argc, char **argv)
 	if (w.cabecera.origen == EE_GUARDADO_ALEATORIO) {
 		w.cabecera.aleatorio.jugadores = w.cabecera.jugadores;
 		memcpy(w.cabecera.aleatorio.bando, w.cabecera.bando, sizeof w.cabecera.aleatorio.bando);
+		if (!strcmp(modo, "--sigue")) {
+			/* con el reparto de recursos con el que se hizo el mapa */
+			ee_guardado_cabecera hecha;
+			char error[256];
+
+			if (ee_guardado_cabecera_de_fichero(fichero, &hecha, error, sizeof error) != 0)
+				ee_fatal("%s", error);
+			w.cabecera.aleatorio.antiguo = hecha.aleatorio.antiguo;
+		}
 	}
 	abre_mundo(&w, archivo, entrada, datos, otros);
 	if (!strcmp(modo, "--check")) {

@@ -12,6 +12,8 @@
 
 #include <math.h>
 
+#include "ee/skirmish-guion.h"
+
 /* Como hypotf, que en cada biblioteca redondea a su manera; sqrt, en todas igual. */
 static inline float largo_exacto(float x, float y)
 {
@@ -21,6 +23,11 @@ static inline float largo_exacto(float x, float y)
 #define acaba_marcha ee_ski_acaba_marcha
 #define al_marco ee_ski_al_marco
 #define busca_sitio ee_ski_busca_sitio
+#define fuentes_al_dia ee_ski_fuentes_al_dia
+#define fuentes_libera ee_ski_fuentes_libera
+#define fuentes_medio ee_ski_fuentes_medio
+#define fuentes_en ee_ski_fuentes_en
+#define fuentes_sigue ee_ski_fuentes_sigue
 #define ciudadano_para ee_ski_ciudadano_para
 #define clase_apretada ee_ski_clase_apretada
 #define clase_de ee_ski_clase_de
@@ -78,11 +85,13 @@ static inline float largo_exacto(float x, float y)
 #define es_granero ee_ski_es_granero
 #define llega_a_fuente ee_ski_llega_a_fuente
 #define tiene_capital ee_ski_tiene_capital
+#define es_robot ee_ski_es_robot
 #define cuarteles ee_ski_cuarteles
 #define ia_piensa ee_ski_ia_piensa
 #define a_la_vista ee_ski_a_la_vista
 #define camina ee_ski_camina
 #define cambia_de_dueno ee_ski_cambia_de_dueno
+#define cuenta_para_la_epoca ee_ski_cuenta_para_la_epoca
 #define celdas_a_tiro ee_ski_celdas_a_tiro
 #define dana_sin_moral ee_ski_dana_sin_moral
 #define es_religioso ee_ski_es_religioso
@@ -124,6 +133,7 @@ static inline float largo_exacto(float x, float y)
 #define civ_tarda ee_ski_civ_tarda
 #define civ_vista ee_ski_civ_vista
 #define mejora_edificio ee_ski_mejora_edificio
+#define mejora_si_lleno ee_ski_mejora_si_lleno
 #define poderes_empieza ee_ski_poderes_empieza
 #define poderes_estado_inicial ee_ski_poderes_estado_inicial
 #define poderes_paso ee_ski_poderes_paso
@@ -147,6 +157,15 @@ static inline float largo_exacto(float x, float y)
 #define cierra_cola ee_ski_cierra_cola
 #define cambia_de_tipo ee_ski_cambia_de_tipo
 #define sale_del_edificio ee_ski_sale_del_edificio
+#define guion_paso ee_ski_guion_paso
+#define guion_libera ee_ski_guion_libera
+#define guion_ocupa ee_ski_guion_ocupa
+#define guion_recoge ee_ski_guion_recoge
+#define guion_tecnologia ee_ski_guion_tecnologia
+#define guion_envia ee_ski_guion_envia
+#define obedece ee_ski_obedece
+#define bonifica_clase ee_ski_bonifica_clase
+#define pon_en_su_sitio ee_ski_pon_en_su_sitio
 
 /* Celdas libres en las que se busca un sitio cuando el pedido no vale. */
 #define EE_SK_RADIO_LIBRE 32
@@ -180,6 +199,7 @@ uint32_t edificio_mejorado(uint32_t type_id);
 int es_granero(uint32_t type_id);
 int llega_a_fuente(const ee_sk_match *m, const ee_sk_entity *e, const ee_sk_source *s);
 int tiene_capital(const ee_sk_match *m, int team);
+int es_robot(const ee_sk_match *m, uint32_t type_id);
 void acaba_marcha(ee_sk_entity *e);
 void al_marco(const ee_sk_match *m, float x, float y, float *a, float *b);
 void del_marco(const ee_sk_match *m, float a, float b, float *x, float *y);
@@ -221,6 +241,8 @@ void sigue_la_marcha(ee_sk_entity *e);
 void dana_sin_moral(ee_sk_match *m, int indice, float cantidad);
 /* La entidad pasa a ser de `team`, con la vida que tuviera en proporcion. */
 void cambia_de_dueno(ee_sk_match *m, int indice, int team);
+/* Si es un edificio terminado de los que cuentan para avanzar de epoca, uno mas para su dueno. */
+void cuenta_para_la_epoca(ee_sk_match *m, const ee_sk_entity *e);
 /* Lo que lo investigado suma a un religioso, a un templo o a una universidad. */
 void mejora_religiosa(const ee_sk_match *m, int team, uint32_t type_id, ee_religion_mejora *out);
 
@@ -232,6 +254,7 @@ void aplica_tech(ee_sk_match *m, int team, uint32_t tech_id, int convertir);
  * `convertir`, tambien las que ya tiene. */
 void activa_cruzados(ee_sk_match *m, int team, int convertir);
 void mejora_edificio(ee_sk_match *m, int indice, uint32_t type_id);
+void mejora_si_lleno(ee_sk_match *m, int indice);
 int puede_pagar(const ee_sk_match *m, int team, const float *cost);
 void paga(ee_sk_match *m, int team, const float *cost);
 /* El enemigo mas cercano al que puede dar, o -1. A mas de `libre` tiene que poder llegar. */
@@ -255,6 +278,26 @@ int sale_del_edificio(ee_sk_match *m, int sitio, uint32_t type_id);
 void sale_junto_a(ee_sk_match *m, int unidad, int sitio, int puesto, int n);
 int evacua(ee_sk_match *m, int edificio, int se_pierde);
 void recarga_teletransportador(ee_sk_entity *e, float dt);
+
+/* skirmish-guion.c */
+void guion_paso(ee_sk_match *m, float dt);
+void guion_libera(ee_sk_match *m);
+/* 1 si la entidad no puede hacer nada en este paso: congelada o de adorno. */
+int guion_ocupa(ee_sk_match *m, ee_sk_entity *e);
+/* El equipo ha llevado a su deposito esa cantidad de un recurso. */
+void guion_recoge(ee_sk_match *m, int team, uint32_t recurso, float cuanto);
+/* Y le ha mandado a otro esto. */
+void guion_envia(ee_sk_match *m, int de, int para, int recurso, float cuanto);
+/* EE_SG_TEC_* de esa tecnologia para el equipo, o 0. */
+unsigned guion_tecnologia(const ee_sk_match *m, int team, uint32_t tech_id);
+/* 1 si se le pueden dar ordenes: no esta congelada, ni es del guion cuando piensa la maquina. */
+int obedece(const ee_sk_match *m, const ee_sk_entity *e);
+/* Suma a los datos de esa clase, para un equipo: la vida, en partes de la suya; el ataque, por
+ * golpe; la velocidad, en la unidad de los datos; vista y alcance, en celdas del juego. */
+void bonifica_clase(ee_sk_match *m, int team, uint32_t type_id, float vida, float ataque,
+		float velocidad, float vista, float alcance);
+/* Deja a la unidad en una celda por la que pueda andar, cerca de donde esta. */
+void pon_en_su_sitio(ee_sk_match *m, int indice);
 
 /* skirmish-ia.c: hay que llamarla en cada paso; piensa una vez por segundo. */
 void ia_piensa(ee_sk_match *m, int team, float dt);
@@ -477,5 +520,30 @@ void ia_mar_mira(ee_sk_match *m, int team, const int *falta, int oleada, int gui
 /* Da las ordenes a los barcos y embarca a los soldados cuando hay una oleada. */
 void ia_mar_actua(ee_sk_match *m, int team, const marina_ia *v, const int *falta, int en_casa,
 		int oleada);
+
+/* Los recursos del mapa por zonas (src/fuentes.c). Las listas van de menor a mayor. */
+typedef struct ee_sk_fuentes {
+	size_t n;                 /* las que habia al montarlo; las demas, a la cola */
+	uint32_t ancho_mapa, alto_mapa;
+	int ancho, alto;          /* en casillas */
+	float medio;              /* lo que mas ocupa una: la suma de sus dos medios lados */
+	uint32_t *desde;          /* donde empieza cada casilla en `ids` */
+	int *ids;
+	int *peces, *otros;       /* los bancos; lo que no es pesca ni madera */
+	int *sueltas;             /* las granjas, que cambian de sitio */
+	size_t n_peces, n_otros, n_sueltas;
+} ee_sk_fuentes;
+/* Repaso de las que puede haber entre dos esquinas, sin orden y con alguna de fuera. */
+typedef struct {
+	const ee_sk_match *m;
+	size_t k, fin, suelta;
+	int x0, x1, y, y1, con_casillas, con_sueltas;
+} fuentes_zona;
+void fuentes_al_dia(ee_sk_match *m);
+void fuentes_libera(ee_sk_match *m);
+float fuentes_medio(const ee_sk_match *m);
+fuentes_zona fuentes_en(const ee_sk_match *m, float x0, float y0, float x1, float y1);
+/* La siguiente, o -1 si no quedan. */
+int fuentes_sigue(fuentes_zona *z);
 
 #endif /* EE_SKIRMISH_INTERNO_H */

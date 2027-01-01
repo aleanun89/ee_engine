@@ -1,0 +1,17 @@
+# Avances y mejoras: un asentamiento junto al pasto nuevo, los tigres, la Edad de Piedra y mas tigres.
+mision 2
+elige ciudadanos
+reparte comida=3 madera=1
+mantiene c32 12
+hasta o13
+mueve ciudadanos:3 z5
+hasta d6
+construye c43 z5 ciudadanos:3
+hasta d8
+hasta o9
+mata ciudadanos:8 o9
+# con el centro de ciudad y el asentamiento ya son dos edificios
+hasta d10
+epoca
+hasta d12
+mata ciudadanos:8 o9

@@ -87,7 +87,7 @@ de más al final, que se ignoran. `str` es un u32 con la longitud (incluido el 0
 ```
 cabecera
   0x00  "SSMF"
-  0x04  u32  versión (2; la 3 = 0x00030001 tiene otra disposición)
+  0x04  u32  versión (2; la 3 = 0x00030001, más abajo)
   0x08  u32  A: triángulos del mayor nivel
   0x0c  u32  V: vértices del nodo
   0x10  u32  P: puntos de anclaje
@@ -141,7 +141,7 @@ Detalles comprobados:
   padre, y puede cambiar en cada fotograma; es la identidad en todos los nodos raíz y la última fila es siempre
   `0 0 0 1`. Casi todas son giro y traslación; `gun_tempest_13.cem` y `amb_daisies.cem` traen además escala. El lector
   la aplica al cargar: así quedan en su sitio aspas, hélices, ruedas, torretas y las hojas de las puertas. Los nombres
-  (`orbital_cw_60_1`, `wheel`, `turret_1`, `gate`) indican el tipo de pieza; el giro continuo que sugieren está sin hacer.
+  (`orbital_cw_60_1`, `wheel`, `turret_1`, `gate`) indican el tipo de pieza; ver «Piezas que giran solas».
 - **Orientación del modelo**: el frente es **+Y** y el eje vertical es **+Z**. Medido con cuatro vistas de
   `men_citizenone_01.cem` (desde −Y se ve la espalda y desde +Y la cara) y con los puntos de anclaje de la cola
   (`attack` queda en +Y). `ee-play` construye la matriz de giro que lleva +Y a la dirección de avance de la
@@ -158,15 +158,51 @@ materiales no cambian, pero **las UV sí pueden cambiar** de un fotograma a otro
   exponen, y el fotograma 0 es la malla.
 - **Rangos de animación**: no vienen en el `.cem` sino en `dbgraphics.dat`, en las filas que empiezan en el +120 de la
   cola de cada registro. El detalle, con los efectos y proyectiles, está en [ANIMACIONES.md](ANIMACIONES.md).
-- Sin comprobar: si los `.cem` de versión 3 guardan la animación de otra manera.
 
 ### Versión 3
 
 Once modelos del juego base usan la versión 3 (`0x00030001`): `air_balloon_09`, `amb_foundation1`, `amb_foundation2`,
 `amb_foundation3`, `amb_streetlamp_12`, `amb_walrus_00`, `bld_towncenter_10`, `fx_debrisflat`, `gun_80mmaa_10`,
-`men_priest_11` y `nav_dardocruiser_11`. La cabecera va desplazada 4 bytes (longitud del nombre en `0x28`, nombre en
-`0x2c`) y la estructura es otra, con varios bloques de vértices por fotograma: parecen animados. Solo se lee el
-nombre.
+`men_priest_11` y `nav_dardocruiser_11`. En Art of Conquest no hay ninguno. La gramática cuadra al byte en sus 14 nodos:
+
+```
+cabecera
+  0x00  "SSMF", versión
+  0x08  u32  X: fotogramas
+  0x0c  u32  M: materiales
+  0x10  u32  A: posiciones
+  0x14  u32  T: triángulos
+  0x18  u32  G: grupos con nombre
+  0x1c  u32  B: esquinas distintas
+  0x20  u32  P: puntos de anclaje
+  0x24  u32  número de nodos hijos
+  0x28  str  nombre del nodo
+3 f32: centro
+1 byte (0 en todos) y A u32, sin identificar: parecen del nivel de detalle
+T x 3 esquinas de 40 bytes: u32 esquina distinta, u, v, cinco 1.0 y dos f32 (0 y 0; 0,05; 0,08)
+G grupos: str nombre, u32 n y n u32, los triángulos. "player color" es la parte que se tiñe; el sacerdote trae además "staff"
+M materiales: u32 n y n u32, los triángulos; 1 byte: 1 si tiene textura y entonces str textura y u32 2
+B pares: u32 posición y f32 (0 o 6,25)
+P str: nombres de los puntos de anclaje
+X fotogramas
+  f32        radio
+  A x 12     posiciones
+  B x 2      normal de cada esquina, en dos bytes que no se sabe leer
+  P x 12     posición de cada punto de anclaje
+  64 + 24    matriz y caja, como en la versión 2
+```
+
+- Solo hay un nivel de detalle. Las normales se calculan de la malla, juntando los triángulos que comparten esquina.
+- **Fotograma de la textura:** el orden del material. En `bld_towncenter_10`, el único con dos, la letra de los nombres va al revés, como en
+  `bld_capital_10`.
+
+### Piezas que giran solas
+
+146 nodos de los dos juegos se llaman `orbital_cw_N_i` u `orbital_ccw_N_i`: hélices, rotores, radares, la rueda del molino, los nueve peces de cada
+banco (`amb_fishies`), ratas y moscas. Giran sobre el eje Z de su matriz, que en todos es el eje de la pieza. `N` va de 1 a 700. Que
+sean grados por segundo es una suposición: en vueltas por minuto, los peces darían dos vueltas cada tres segundos. A lo que vuela se le
+multiplica por 3, porque a 200 un rotor parece parado. Los peces
+(radio de 0,17 unidades y 40 grados por segundo) se dibujan mayores, más deprisa y con saltos: es un añadido del motor, no un dato.
 
 ### Ciudadano representativo de `ee-play`
 
@@ -394,7 +430,25 @@ propio. Lo que sí sale de medir los escenarios de los dos juegos (37 y 18 `.scn
   expansión), abetos nevados sobre el 27 (~68 %) y el 67. Las minas están sobre 3, 39, 52, 67 y 69; el forraje, sobre
   3, 56 y 67.
 
-Las proporciones y la distribución son propias. Los mapas llevan solo lo que lee este motor: sin los registros de 5
+- **Bosque y pesca**: los generadores del juego (`Random Map Scripts/*.rmv`) ponen bosque en el 10–20 % de la tierra y de 45
+  a 110 peces por mapa; sus escenarios llevan de 150 a 300 árboles por cada mil celdas de tierra.
+
+Las proporciones y la distribución son propias:
+
+- **Árboles** por cada mil celdas de tierra: templado 210, desierto 100, nieve 180, tropical 250, sabana 100, bosque seco 230 y
+  espacio 80. Van en bosques amplios, con árbol en el 72 % de sus celdas, y cada inicio tiene dos arboledas de 30. La densidad es la misma en todos los
+  tamaños, con un tope de 1.200.000 árboles que solo se nota en 3072 y 3840 (y en 2048 en los biomas con más bosque).
+- **Peces** en bancos de 4 a 6: dos bancos en el mar más cercano a cada inicio, si lo tiene a menos de 110 celdas, y uno más por cada 1600 celdas
+  de agua, siempre donde hay mar alrededor y no en estanques.
+- **Reparto por jugador**: minas y comida, la misma cuenta para lo que cada uno tiene más cerca que nadie. Si uno se queda con menos
+  de tres quintos que otro, se prueba otra variante de la semilla. La madera se iguala con un corte del ruido por jugador.
+- **Riscos que cortan el paso**: el bit 5 del byte alto del tipo (`EE_SCN_CORTA`, 0x2000) en las celdas en seco con un desnivel de
+  0,605 o más, y en los altos sin subida ni orilla, que se cierran enteros. Es propio: en los escenarios medidos solo aparecen los
+  bits 0 a 4 y 7, y sus riscos no cortan.
+- `ee_mapgen_config.antiguo` rehace el mapa de las partidas guardadas: `EE_MAPGEN_PRIMERO` (menos árboles, peces sueltos y topes de
+  72.000 árboles y 700 peces) y `EE_MAPGEN_SEGUNDO` (red 18 a 24). En el fichero de la partida son 1 y 0; el generador actual es 2.
+
+Los mapas llevan solo lo que lee este motor: sin los registros de 5
 bytes que siguen a los tipos, sin disparadores y con a 0 los campos sin identificar de cada vértice. **No se ha probado
 a abrirlos con el juego original** y no es de esperar que los admita.
 
@@ -444,23 +498,12 @@ básicos»; los que no cuadran son barcos con `z = 0`, el nivel del agua, sobre 
         6, 8, 10, 2, 3, 4, 3, 0,3 (f32), 10, 268, 72, 0, 120, 120, 120
 ```
 
-Las unidades y los edificios ya están identificados (ver «Registros de jugador»); queda pendiente cómo se
-relacionan los disparadores con ellos y el resto de registros del bloque. Ningún
-bloque contiene nombres de modelo: el bloque 1 y el mayor son numéricos y el de disparadores es texto. El lector
+Las unidades y los edificios ya están identificados (ver «Registros de jugador») y el guion los cita por su número de
+serie (ver «Unidades citadas por el guion»); quedan pendientes otros registros del bloque. Ningún
+bloque contiene nombres de modelo: el bloque 1 y el mayor son numéricos. El lector
 `src/scn.c` y la herramienta `tools/ee-scn` cubren la cabecera, la extracción de los bloques, la estructura del
 terreno y los registros de jugador; las subsecciones siguientes detallan los objetos y las unidades ya
 contrastados con las bases `.dat`.
-
-`ee-scn disparadores` imprime secuencias ASCII del segundo bloque. En `elementos básicos` aparecen etiquetas como
-`Create P1 Citizen in start` y `Create P1 F Citizen in start`; en `combate y defensa`, `Create P1 5 Citizens`,
-`Create P4 10 Simple Bowman` y `Task P4 All Units`. Son nombres/comentarios, no acciones decodificadas.
-
-Sonda binaria de las etiquetas de creación: en `elementos básicos`, los 234 bytes que siguen al NUL de las cadenas
-`Create P1 Citizen in start`, `Create P1 F Citizen in start` y `Create P1 Citizen nr Capitol` coinciden salvo un byte
-en el desplazamiento relativo `+0x8f` (valores `0x1c`, `0x1d` y `0x1e`). En `combate y defensa`, la comparación de
-`Create P1 5 Citizens` y `Create P1 5 F Citizens` da la misma estructura: solo cambia ese byte (`0x75`/`0x76`).
-Todavía no se conoce su significado ni dónde están codificados el tipo, la cantidad y la posición. No se derivan
-unidades de estas etiquetas y los argumentos binarios siguen pendientes.
 
 #### Registros de jugador: unidades y edificios
 
@@ -574,6 +617,26 @@ de bien; su uso no se conoce.
 
 Los objetos estáticos que no son edificios (banderas, estatuas, «IMPASSABLE TILE OBJECT», «INVISIBLE Capital») se
 tratan como edificios: no hay ningún campo medido que los distinga.
+
+#### Los objetos del mapa: el registro completo
+
+El registro se entendió primero al revés, con la firma `0x301` **delante**; lo que sigue a este apartado describe aquella lectura, que las escaramuzas
+aún usan. En realidad cada objeto del mundo es:
+
+```
++0   u32  ID de dbobjects.dat
++4   u16  dueño: 1 el mundo; 0x0101 marca los registros largos, de unidades y edificios
++6   u32  X y, en +10, u32 Y: celda del marco del juego
++14  u32  número de serie
++18  u16  0
++20  la marca del recurso, solo si el objeto lo da:
+     u8 1, u8 clase (0 ninguna, 2 comida, 3 madera, 4 piedra, 5 oro, 6 hierro), u16 0, u32 0,
+     f32 1, u32 cantidad, u32 0 y, si abre un grupo, su tamaño
+```
+
+Así, `0x301` es «madera», y los 300, 400 o 500 del «subtipo» son las unidades de madera del árbol **anterior**. Por eso esa firma deja fuera las minas
+(300.000 unidades), el forraje (2.000 o 2.500), los peces (350, 450 o 10.000) y muchos adornos. `ee_scn_get_map_objects()` los lee todos y es la
+función que usan las misiones. Lo que `World` da como «declarados» no es una cuenta: es el siguiente número de serie.
 
 #### Registros reconocidos de objetos
 
@@ -710,6 +773,115 @@ nada que buscar.
 cantidad en `dbobjects.dat`, y las coloca con `ee_scn_world_to_cell()` en el centro de su celda del rombo (la
 opción `--world-scale` ya no existe). Clic derecho sobre una fuente da orden de recolectar; los stocks se
 muestran en el título.
+
+### Bloque 2 — el guion
+
+El segundo bloque comprimido guarda los disparadores, los objetos y las zonas que citan, y los textos de la misión. Está
+**leído entero**: `src/guion.c` consume el bloque exacto, sin un byte de más ni de menos, en los 63 escenarios de campaña
+(55 distintos; los ocho de aprendizaje están repetidos en la expansión). `ee-scn FICHERO "scenarios/X.scn" disparadores
+--assets data.ssa` lo escribe en texto y `ee-guion censo CAMPANA.ssa…` cuenta qué se usa. Los nombres de cada valor salen
+del orden de las cadenas de `Language.dll` (29000 en adelante) y del manual del editor del juego, contrastados con los
+nombres que los autores dieron a sus disparadores. Qué hace el motor con cada uno está en [CAMPANAS.md](CAMPANAS.md).
+
+Todo va sin alinear y en little-endian. Una cadena es un `u32` con su longitud, incluido el cero final, y sus bytes en
+latin-1. Las condiciones, los efectos y los objetos se citan desde 1 (0: ninguno); los disparadores, desde 0; las zonas,
+con dos delante: 0 es «fuera del mapa», 1 «la posición anterior» y la primera del escenario es la 2.
+
+Cinco listas seguidas, cada una con su cuenta (`u32`) delante:
+
+**Disparadores**: nombre, descripción, cuatro `u8` (encendido, en bucle, ya disparado, funciona en cinemática), `u32`
+segundos que la condición ha de llevar cierta, `u32` tiempo acumulado, `u32` id; `u32` nº de condiciones y, por cada una,
+`u8` NO, `u32` unión con la siguiente (0 última, 1 Y, 2 O) y `u32` condición (0: siempre cierta); `u32` nº de efectos y,
+por cada uno, `u32` retardo en segundos, `u32` unión (2: se elige uno al azar) y `u32` efecto.
+
+**Condiciones**: nombre, descripción, texto de charla y 70 bytes:
+
+| Posición | Campo |
+| --- | --- |
+| 0 | tipo: 1 objeto existe, 2 atributo de jugador, 3 tecnología, 4 disparador, 5 diplomacia, 6 partida, 7 charla |
+| 4 | objeto |
+| 8, 12, 16, 20 | jugador, atributo, comparación (`<`, `<=`, `=`, `>=`, `>`) y cantidad |
+| 24, 28 | segundo jugador y su atributo; se usan si el `u8` de 42 vale 1 (*probable*) |
+| 32 | tecnología; hasta 15, una época |
+| 36 | disparador, desde 0 |
+| 40, 41 | `u8`: 1 en 40, «está encendido»; 1 en 41, «ha disparado» |
+| 43, 47 | tiempo máximo y mínimo, en segundos |
+| 51 | hora del día |
+| 56, 57 | `u8`: es tiempo de partida / es hora |
+| 62 | 0 aliado, 1 enemigo |
+| 66 | id |
+
+**Efectos**: nombre, descripción, `u32` duración en segundos, seis cadenas (mensaje, dos siempre vacías, nombre de clase,
+sonido y texto), 180 bytes fijos, `u32` cuenta y otros tantos objetos (solo los grupos de la IA) y 20 bytes. De los
+fijos, en `u32` por posición: 0 atributo de jugador, 4 diplomacia, 8 jugador destino, 12 nuevo dueño, 16 y 20 jugadores,
+24, 32, 36, 44 y 72 acción de media, jugador, disparador, objeto y partida, 40 **clase** (1 objeto, 2 jugador, 3 disparador,
+4 media, 5 partida, 6 IA), 48 tecnología, 52 gráfico o calamidad, 56 y 60 su zona y su objeto, 64 hora (y, al empezar una
+cinemática, la velocidad de la partida: décimas, desde 0,1), 68 segundos del ciclo del día, 76 añadir o borrar texto, 80
+atributo de unidad, 96 y 100 modo (sumar, restar, poner) y valor, 104 objeto, 108 postura, 112 tarea, 116 y 120 zona y
+objeto de destino, 124 qué texto (pistas, instrucciones o historia) o puntos de civilización, 128 y 132 modo (poner, sumar,
+restar) y cantidad de los de jugador, 136 y 140 zona y objeto de la cámara, 144 disparador. En `u8`: 150 la cámara va a la
+zona, 151 en tanto por ciento (al orientar, de golpe), 152 la tecnología se da (0: se quita), 153 el gráfico va en la zona,
+154 la cámara sigue al objeto. Desde 155: `u32` acción de la IA y dos valores más, `u8` interruptor, `f32` valor,
+`i32` velocidad de la cámara (0: de golpe; −1 en un diálogo: no se mueve) y `u32` acercamiento (51: el que haya, *muy
+probable*).
+
+**Objetos** (qué unidades son): nombre, `u32` cuenta y sus unidades (24 bits de número de serie y el jugador en el byte
+alto), y 91 bytes: `u8` elegidos en el mapa; `u32` dueño, familia, clase (fila de `dbobjects.dat`), otro objeto al que
+restringen, mínimo y máximo; `u8` dinámico; seis `u32` con lo que se exige (0 igual, 1 sí, 2 no): en una zona, cerca de
+otro, con un atributo, visible, en un estado y elegido; `u32` zona, cercanía (a la vista, al alcance, al lado), objeto
+cercano, atributo, mínimo, máximo, quién lo ve, estado, quién lo elige; `u8` tanto por ciento y `u32` id. La **familia** es
+una época si no pasa de 14 (15 en la expansión, *sin confirmar*) y, desde 15, la fila `v − 15` de `dbfamily.dat`.
+
+**Zonas**: nombre, descripción y 38 bytes: `f32` x, y del punto y x0, y0, x1, y1 del rectángulo, en el marco del juego;
+`u8` rectángulo, `u8` casilla, `u32` tipo (1 continente, 2 ciudad), `u32` 0 y `u32` id. El tipo **manda** sobre las dos marcas: 14 de las 85 zonas de
+continente o ciudad guardan además un rectángulo que ya no vale. Son 75 de continente y 10 de ciudad, 2.044 rectángulos y 38
+zonas sin nada, que los autores usan de separador.
+
+**Atributos de un objeto** (los que no son evidentes): 8 carga, en unidades a bordo; 16 construido; 20 a 39 los «+…», que dan el total; 42 a 47
+armaduras; 48 recarga; 49 ataque; 50 trabajo; 51 tiempo de vuelo; 52 mando; 53 plazas; 54 reparar; 55 vida; 56 acarreo; 57 cura; 58 alcance; 59 vista;
+60 velocidad (20 veces la de `dbobjects.dat`); 61 poder; 64 y 65 peso de transporte y peso; 66 tamaño; 67 altura de crucero; 68 alcance mínimo; 69 a 71
+transporte aéreo, terrestre y naval.
+
+**Estados** (`u32`): 1002 rueda por la pista, 1008 da vueltas, 1012 aterriza, 2001 y 2021 ataca, 2017 lanza un poder, 4002 construye o repara, 4004
+recolecta, 5000 parado, 6001 muriendo, 6002 muerto; 1006 y 15001, sin aclarar.
+
+**Marcas en un edificio nuevo** (tecnologías): 1025 centro de ciudad, 1028 asentamiento, 1053 Capitolio.
+
+**Cámara**: va a la zona (136) o al objeto (140), y mira al objeto de `cola + 4` o a la zona de 159 (`cola[12]` elige). Un marcador (objeto 359) da la
+cámara entera, con su posición y su giro. Acercamiento: 0, el que haya; de 1 a 101, de −50 a 50: 51, a ras de suelo; 101, plano general.
+
+**Grupos de la IA**: destino en 159 (zona) o en `cola + 4` (objeto), según `cola[12]`; `cola[13]` añade al grupo, `cola[14..17]` su id, `cola[18]` ataca y
+`cola[19]` lo rellena. **Posturas**: 0 explorar, 2 bloqueada, 3 desbloqueada, 4 patrulla de ciudad, 5 explorador, 6 mantener, 7 guardia, 8 hostigar,
+9 prudente, 10 agresiva. **Tareas**: 0 normal, 1 patrulla, 2 avanzar atacando, 3 subir, 4 bajar, 5 guarnecer.
+
+**Vista compartida**: el manual del editor describe una casilla por jugador, «Shared LOS». No se ha encontrado en el fichero: las filas de 31 bytes por
+jugador de la cabecera (tipo, nombre, puesto, civilización…) y el byte que sigue a cada alianza valen lo mismo en los 63 escenarios.
+
+**Cierre**: 8 bytes, cinco `u32` con los últimos ids, 8 bytes, siete cadenas (una suelta, pistas, historia, película,
+sonido de la presentación, instrucciones e imagen), 14 bytes a cero, el nombre de un `.lcl` y una cadena vacía.
+
+Selección de jugador: 0 el mundo, 1 algún humano, 2 alguna máquina, 3 todos los humanos, 4 todas las máquinas, 5
+cualquiera, 6 cualquiera menos el mundo y, desde el 7, el jugador `v − 6`.
+
+**Orden de las misiones**: `campaigns/…_scenariolist.txt`, dentro del `.ssa` de cada campaña, es una lista de cadenas como
+las del guion hasta el final del fichero.
+
+### Unidades citadas por el guion y estado inicial
+
+El número de serie de una unidad es el `u32` de `+0x12` de su registro, con el jugador en el byte alto. El del mundo
+(jugador 0) usa la misma cabecera: así aparecen animales, cofres, monumentos y los marcadores de cámara; en los árboles y
+recursos es el campo auxiliar del registro `0x301`. `ee_scn_get_units` los lee todos, también los que
+`ee_scn_get_player_objects` se salta: delante de la matriz puede haber una lista de unidades **a bordo** (`+0x31`: `u32`
+cuenta y sus referencias) y otra de puntos de un camino (`u32` cuenta y 20 bytes por punto), y las unidades **fuera del
+mapa** llevan −10000 en la celda y en la posición. De las 22.843 citas a unidades de jugadores en los 55 escenarios se
+encuentran 21.355 y de las 3.196 del mundo, 2.542; las demás son, sobre todo, unidades que el autor borró.
+
+En la cola de cada jugador hay una tabla con su **estado inicial**, reconocida en un único sitio en las 880 colas de los 55
+escenarios: `u8` 1, `u32` épocas (14, o 15 en la expansión), `u32` 1 o 2, `u32` cuenta y `cuenta − 1` filas de 7 bytes: `u32`
+tecnología y tres `u8`. El primero a 1 es «la tiene» (en `elementos básicos`, solo los dos ciudadanos), el tercero «el escenario
+se la quita» (allí, casi todos los edificios) y el segundo no está identificado. Detrás, `u32` época actual, tres bytes, `u32`
+época actual, inicial y final (desde 0), un `u32` por época, `i32` ajuste del tope de población (*sin confirmar*), 12 bytes y los
+recursos: comida, madera, piedra, oro y hierro. `ee-scn … inicio` lo muestra.
 
 ### Bases de recursos y épocas (`.dat`)
 
@@ -1164,6 +1336,9 @@ IDs de las palmeras medidos en la base: 25 → `amb_palm05`, 26 → `amb_palm06`
 457 → `amb_palm03`, 624 → `amb_palm04`, 631 → «Tree 28 (Palm)» (`amb_palm05`, textura `amb_palm05T`) y 636 →
 «Tree 29 (Palm)» (`amb_palm06`, textura `amb_palm06T`).
 
+**Texturas fuera del área.** El gráfico 592 («Programmer  Farm», el de la granja) no trae textura junto al modelo `fx_dummy_farm`, sino en los huecos
+siguientes: `textures\Farm01` (ocho surcos vistos desde arriba, con transparencia) y `textures\Stalk01` (trigo de pie).
+
 **La textura que cita `dbgraphics.dat` manda sobre el nombre del nodo del `.cem`.** Medido: el nodo del Capitolio
 (`bld_capital_02.cem`) cita `bld_towncenter_02AT`, que no existe en el archivo, mientras que el gráfico cita
 `textures\bld_towncenter_02T`, que sí existe. Solo se usa el nombre del nodo cuando el gráfico no trae textura.
@@ -1175,8 +1350,7 @@ con 10 bloques). `ee-play` aplica a todos el mismo factor de mundo, el que lleva
 (1,839 celdas por unidad de modelo). La proporción real entre edificios y unidades no está medida: el juego podría
 aplicar una escala por objeto que aquí no se lee, así que el Capitolio se ve del tamaño de un ciudadano y medio.
 
-Sin hacer: sombras con las texturas `sha_` (muchas son genéricas; se calculan de la malla en `src/sombras.c`), animación (los `.cem` de versión 3 siguen sin
-malla), escala por objeto y mipmaps.
+Sin hacer: sombras con las texturas `sha_` (muchas son genéricas; se calculan de la malla en `src/sombras.c`), escala por objeto y mipmaps.
 
 ### Bases de sonido
 
@@ -1187,8 +1361,10 @@ malla), escala por objeto y mipmaps.
 
 - `.scn` (escenarios: bloques distintos del terreno y del mundo), `.dat` (bases de datos),
   `.tai` y `.scc`.
-- Del bloque mundo: la época del jugador 1 y las de la expansión, los registros que
-  no son unidades, edificios ni objetos `0x301`, y cómo se relacionan los disparadores con las unidades.
+- Del bloque mundo: dónde están los ajustes de la IA, las casillas «victoria permitida» y «compartir la vista» y la cámara
+  inicial; y la segunda marca de cada tecnología del estado inicial.
+- Del guion: el identificador de cada variable de la IA, dos estados de los objetos (1006 y 15001) y parte de los 20
+  bytes finales de cada efecto. Los efectos gráficos son filas de `dbgfxeffects.dat`.
 - Del bloque de terreno: la posición de los registros de 5 bytes que siguen a
   los tipos y qué transiciones entre tipos dibuja el juego.
 - El uso de `db/dbterraingraytextures.dat`.

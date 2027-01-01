@@ -10,6 +10,7 @@
 
 #define CEM_HEADER_FIXED 0x28
 #define CEM_CHILDREN 0x1c
+#define CEM3_CHILDREN 0x24 /* en la version 3 */
 #define CEM_MAX_DEPTH 16
 #define CEM_VERT_STRIDE 32
 #define CEM_MAX_COUNT 4000000u
@@ -326,6 +327,287 @@ static void quita_malla(ee_cem *out)
 	out->has_mesh = 0;
 }
 
+/* ---------------------------------------------------------------- version 3 */
+
+/* Lo que ocupa la esquina de un triangulo: su numero, u v, cinco unos y dos valores mas. */
+#define CEM3_ESQUINA 40
+/* Detras de las esquinas distintas, la posicion de cada una y un f32. */
+#define CEM3_PAR 8
+
+/* Un bloque de version 3 a medio leer; los punteros van al fichero. */
+typedef struct {
+	uint32_t n_mat, n_pos, n_tris, n_grupos, n_esq, n_puntos;
+	const unsigned char *corner, *pares, *cuadros;
+	size_t paso;          /* lo que ocupa cada fotograma */
+	unsigned char *color; /* por triangulo: 1 si es de color de jugador */
+	uint32_t *pos;        /* por esquina distinta, su posicion */
+	uint32_t *esquina;    /* por vertice de salida, su esquina distinta */
+	float *uv;            /* por vertice de salida */
+} cem3;
+
+/* Lista de triangulos: u32 cuantos y sus numeros. Avanza `o`. NULL si no cabe. */
+static const unsigned char *lee_lista(const unsigned char *p, size_t *o, size_t end,
+		uint32_t n_tris, uint32_t *n)
+{
+	const unsigned char *lista;
+	uint32_t i;
+
+	if (end - *o < 4)
+		return NULL;
+	*n = ee_u32(p + *o);
+	if (*n > n_tris || (size_t)*n > (end - *o - 4) / 4)
+		return NULL;
+	lista = p + *o + 4;
+	for (i = 0; i < *n; i++)
+		if (ee_u32(lista + (size_t)i * 4) >= n_tris)
+			return NULL;
+	*o += 4 + (size_t)*n * 4;
+	return lista;
+}
+
+/* Vertice de salida de la esquina `k` entre los que hay desde `base`; lo anade si es nuevo. */
+static uint32_t pon_esquina(cem3 *c, uint32_t k, uint32_t base, uint32_t *n)
+{
+	const unsigned char *r = c->corner + (size_t)k * CEM3_ESQUINA;
+	uint32_t cual = ee_u32(r), i;
+	float u = rd_f32(r + 4), v = rd_f32(r + 8);
+
+	if (!sane_float(u))
+		u = 0.0f;
+	if (!sane_float(v))
+		v = 0.0f;
+	for (i = base; i < *n; i++)
+		if (c->esquina[i] == cual && c->uv[i * 2] == u && c->uv[i * 2 + 1] == v)
+			return i;
+	c->esquina[*n] = cual;
+	c->uv[*n * 2] = u;
+	c->uv[*n * 2 + 1] = v;
+	return (*n)++;
+}
+
+/* Anade al nodo los triangulos de la lista que son (o no) de color de jugador. */
+static void pon_material(cem3 *c, ee_cem *out, const unsigned char *lista, uint32_t n,
+		const char *textura, uint32_t imagen, int color, uint32_t *n_verts)
+{
+	ee_cem_material *mt = &out->materials[out->n_materials];
+	uint32_t base = *n_verts, primero = out->n_indices / 3, i, k, cuantos;
+
+	for (i = 0; i < n; i++) {
+		uint32_t t = ee_u32(lista + (size_t)i * 4);
+
+		if (c->color[t] != color || out->n_indices >= c->n_tris * 3)
+			continue;
+		for (k = 0; k < 3; k++)
+			out->indices[out->n_indices++] = pon_esquina(c, t * 3 + k, base, n_verts);
+	}
+	cuantos = out->n_indices / 3 - primero;
+	if (!cuantos)
+		return;
+	out->n_materials++;
+	copy_name(mt->name, (const unsigned char *)(color ? "player color" : ""), color ? 12 : 0);
+	memcpy(mt->tex, textura, strlen(textura) + 1);
+	/* el numero de imagen es el orden del material: en bld_towncenter_10, el unico con dos, la
+	 * letra de los nombres va al reves, como en bld_capital_10 */
+	mt->id = imagen;
+	mt->player_color = color;
+	mt->main_base = mt->extra_base = base;
+	mt->main_verts = color ? 0 : *n_verts - base;
+	mt->extra_verts = color ? *n_verts - base : 0;
+	mt->lod_first[0] = primero;
+	mt->lod_main[0] = color ? 0 : cuantos;
+	mt->lod_extra[0] = color ? cuantos : 0;
+}
+
+/* Vertices y matriz de cada fotograma. Las normales vienen en dos bytes por esquina que no
+ * se sabe leer: se sacan de la malla, juntando los triangulos que comparten la esquina. */
+static int lee_fotogramas3(const cem3 *c, ee_cem *out)
+{
+	float *normal = (float *)ee_malloc((size_t)c->n_esq * 3 * sizeof *normal);
+	uint32_t i, j, k;
+	int f, rc = 0;
+
+	for (f = 0; f < out->n_frames && rc == 0; f++) {
+		const unsigned char *b = c->cuadros + (size_t)f * c->paso + 4;
+		const unsigned char *cola = b + c->paso - 4 - CEM_FRAME_TAIL;
+		ee_cem_vertex *v = out->frames + (size_t)f * out->n_verts;
+
+		for (i = 0; i < c->n_pos * 3; i++)
+			if (!sane_float(rd_f32(b + (size_t)i * 4)))
+				rc = -1;
+		for (i = 0; i < EE_CEM_MATRIX; i++) {
+			float x = rd_f32(cola + i * 4);
+
+			if (!sane_float(x))
+				rc = -1;
+			out->matrices[(size_t)f * EE_CEM_MATRIX + i] = x;
+		}
+		if (rc != 0)
+			break;
+		for (i = 0; i < c->n_esq * 3; i++)
+			normal[i] = 0.0f;
+		for (i = 0; i < c->n_tris; i++) {
+			float q[3][3], n[3];
+			uint32_t e[3];
+
+			for (j = 0; j < 3; j++) {
+				e[j] = ee_u32(c->corner + (size_t)(i * 3 + j) * CEM3_ESQUINA);
+				for (k = 0; k < 3; k++)
+					q[j][k] = rd_f32(b + ((size_t)c->pos[e[j]] * 3 + k) * 4);
+			}
+			for (j = 1; j < 3; j++)
+				for (k = 0; k < 3; k++)
+					q[j][k] -= q[0][k];
+			n[0] = q[1][1] * q[2][2] - q[1][2] * q[2][1];
+			n[1] = q[1][2] * q[2][0] - q[1][0] * q[2][2];
+			n[2] = q[1][0] * q[2][1] - q[1][1] * q[2][0];
+			for (j = 0; j < 3; j++)
+				for (k = 0; k < 3; k++)
+					normal[(size_t)e[j] * 3 + k] += n[k];
+		}
+		for (i = 0; i < out->n_verts; i++) {
+			const float *n = normal + (size_t)c->esquina[i] * 3;
+			float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+
+			for (k = 0; k < 3; k++) {
+				v[i].f[k] = rd_f32(b + ((size_t)c->pos[c->esquina[i]] * 3 + k) * 4);
+				v[i].f[3 + k] = l > 1.0e-12f ? n[k] / l : k == 2 ? 1.0f : 0.0f;
+			}
+			v[i].f[6] = c->uv[i * 2];
+			v[i].f[7] = c->uv[i * 2 + 1];
+		}
+	}
+	free(normal);
+	return rc;
+}
+
+/* Lo que va detras del centro. -1 si no cumple el formato. */
+static int lee_malla3(const unsigned char *p, size_t o, size_t end, cem3 *c, ee_cem *out)
+{
+	const unsigned char *lista[EE_CEM_MAX_MATERIALS / 2];
+	uint32_t n_lista[EE_CEM_MAX_MATERIALS / 2], i, k, n, total = 0, n_verts = 0;
+	char textura[EE_CEM_MAX_MATERIALS / 2][EE_CEM_NAME_MAX], nombre[EE_CEM_NAME_MAX];
+	size_t nombres;
+
+	/* un byte y un u32 por posicion, que no se sabe que son: parecen del nivel de detalle */
+	if (end - o < 1 || c->n_pos > (end - o - 1) / 4)
+		return -1;
+	o += 1 + (size_t)c->n_pos * 4;
+	if (c->n_tris > (end - o) / (3 * CEM3_ESQUINA))
+		return -1;
+	c->corner = p + o;
+	for (i = 0; i < c->n_tris * 3; i++)
+		if (ee_u32(c->corner + (size_t)i * CEM3_ESQUINA) >= c->n_esq)
+			return -1;
+	o += (size_t)c->n_tris * 3 * CEM3_ESQUINA;
+	c->color = (unsigned char *)ee_calloc(c->n_tris, 1);
+	for (i = 0; i < c->n_grupos; i++) {
+		const unsigned char *t;
+
+		if (rd_str(p, &o, end, nombre) != 0 || !(t = lee_lista(p, &o, end, c->n_tris, &n)))
+			return -1;
+		for (k = 0; k < n && !strcmp(nombre, "player color"); k++)
+			c->color[ee_u32(t + (size_t)k * 4)] = 1;
+	}
+	for (i = 0; i < c->n_mat; i++) {
+		textura[i][0] = '\0';
+		if (!(lista[i] = lee_lista(p, &o, end, c->n_tris, &n_lista[i])) || end - o < 1)
+			return -1;
+		total += n_lista[i];
+		if (!p[o++])
+			continue; /* sin textura */
+		if (rd_str(p, &o, end, textura[i]) != 0 || end - o < 4)
+			return -1;
+		o += 4; /* siempre 2 */
+	}
+	if (total != c->n_tris || c->n_esq > (end - o) / CEM3_PAR)
+		return -1;
+	c->pos = (uint32_t *)ee_malloc((size_t)c->n_esq * sizeof *c->pos);
+	for (i = 0; i < c->n_esq; i++)
+		if ((c->pos[i] = ee_u32(p + o + (size_t)i * CEM3_PAR)) >= c->n_pos)
+			return -1;
+	o += (size_t)c->n_esq * CEM3_PAR;
+
+	out->indices = (uint32_t *)ee_calloc((size_t)c->n_tris * 3, sizeof *out->indices);
+	out->lod_index = (uint32_t *)ee_calloc(EE_CEM_MAX_LODS, sizeof *out->lod_index);
+	c->esquina = (uint32_t *)ee_malloc((size_t)c->n_tris * 3 * sizeof *c->esquina);
+	c->uv = (float *)ee_malloc((size_t)c->n_tris * 6 * sizeof *c->uv);
+	for (i = 0; i < c->n_mat; i++) {
+		pon_material(c, out, lista[i], n_lista[i], textura[i], i, 0, &n_verts);
+		pon_material(c, out, lista[i], n_lista[i], textura[i], i, 1, &n_verts);
+		if (!out->tex[0])
+			memcpy(out->tex, textura[i], sizeof out->tex);
+		apunta_nombre(out, textura[i]);
+	}
+	if (out->n_indices != c->n_tris * 3)
+		return -1; /* un triangulo en dos materiales y otro en ninguno */
+	out->n_lods = 1;
+	out->n_verts = n_verts;
+	out->lod_tris[0] = c->n_tris;
+	for (i = 0; i < (uint32_t)out->n_materials; i++)
+		out->lod_main[0] += out->materials[i].lod_main[0];
+	nombres = o;
+	for (i = 0; i < c->n_puntos; i++) {
+		if (rd_str(p, &o, end, nombre) != 0)
+			return -1;
+		apunta_nombre(out, nombre);
+	}
+
+	/* fotogramas: radio, posiciones, normal de cada esquina, anclajes, matriz y caja */
+	c->paso = 4 + (size_t)c->n_pos * 12 + (size_t)c->n_esq * 2 + (size_t)c->n_puntos * 12 +
+		CEM_FRAME_TAIL;
+	if (c->paso > end - o || (size_t)out->n_frames > (end - o) / c->paso)
+		return -1;
+	c->cuadros = p + o;
+	out->anclas = c->n_puntos;
+	out->ancla_nombres = nombres;
+	out->ancla_puntos = o + 4 + (size_t)c->n_pos * 12 + (size_t)c->n_esq * 2;
+	out->ancla_paso = c->paso;
+	out->radius = rd_f32(p + o);
+	if (!sane_float(out->radius))
+		return -1;
+	out->frames = (ee_cem_vertex *)ee_malloc((size_t)out->n_frames * n_verts * sizeof *out->frames);
+	out->verts = out->frames;
+	out->matrices = (float *)ee_malloc((size_t)out->n_frames * EE_CEM_MATRIX *
+		sizeof *out->matrices);
+	if (lee_fotogramas3(c, out) != 0)
+		return -1;
+	out->has_mesh = 1;
+	return 0;
+}
+
+static int lee_version3(const unsigned char *p, size_t off, size_t end, ee_cem *out)
+{
+	uint32_t nlen = ee_u32(p + off + CEM_HEADER_FIXED), n_frames = ee_u32(p + off + 0x08);
+	size_t o = off + CEM_HEADER_FIXED + 4 + nlen;
+	cem3 c;
+	int k;
+
+	memset(&c, 0, sizeof c);
+	copy_name(out->name, p + off + CEM_HEADER_FIXED + 4, nlen - 1);
+	c.n_mat = ee_u32(p + off + 0x0c);
+	c.n_pos = ee_u32(p + off + 0x10);
+	c.n_tris = out->n_tris = ee_u32(p + off + 0x14);
+	c.n_grupos = ee_u32(p + off + 0x18);
+	c.n_esq = ee_u32(p + off + 0x1c);
+	c.n_puntos = ee_u32(p + off + 0x20);
+	out->n_children = ee_u32(p + off + CEM3_CHILDREN);
+	if (c.n_pos < 1 || c.n_tris < 1 || c.n_esq < 1 || c.n_pos > CEM_MAX_COUNT ||
+		c.n_tris > CEM_MAX_COUNT || c.n_esq > CEM_MAX_COUNT || c.n_puntos > CEM_MAX_POINTS ||
+		c.n_grupos > CEM_MAX_POINTS || c.n_mat < 1 || c.n_mat > EE_CEM_MAX_MATERIALS / 2 ||
+		n_frames < 1 || n_frames > EE_CEM_MAX_FRAMES || end - o < 12)
+		return 0;
+	out->n_frames = (int)n_frames;
+	for (k = 0; k < 3; k++)
+		out->center[k] = rd_f32(p + o + (size_t)k * 4);
+	if (lee_malla3(p, o + 12, end, &c, out) != 0)
+		quita_malla(out);
+	free(c.color);
+	free(c.pos);
+	free(c.esquina);
+	free(c.uv);
+	return 0;
+}
+
 static int parse_chunk(const unsigned char *p, size_t off, size_t end, ee_cem *out)
 {
 	uint32_t nlen, n_points, n_materials, n_frames, n_lods;
@@ -333,12 +615,8 @@ static int parse_chunk(const unsigned char *p, size_t off, size_t end, ee_cem *o
 	memset(out, 0, sizeof *out);
 	out->chunk_offset = off;
 	out->version = ee_u32(p + off + 4);
-	if (out->version == EE_CEM_VERSION_3) {
-		/* otra disposicion; de momento solo se lee el nombre y los tamanos */
-		nlen = ee_u32(p + off + CEM_HEADER_FIXED);
-		copy_name(out->name, p + off + CEM_HEADER_FIXED + 4, nlen - 1);
-		return 0;
-	}
+	if (out->version == EE_CEM_VERSION_3)
+		return lee_version3(p, off, end, out);
 	/* find_chunk ya comprobo la version y que el nombre cabe */
 	out->n_tris = ee_u32(p + off + 0x08);
 	out->n_verts = ee_u32(p + off + 0x0c);
@@ -388,8 +666,8 @@ static int busca_nodo(const unsigned char *p, size_t size, int index, size_t *of
 	int i, nivel = 0;
 
 	for (i = 0; find_chunk(p, size, at, off) == 0; i++) {
-		uint32_t hijos = ee_u32(p + *off + 4) == EE_CEM_VERSION_2 ?
-			ee_u32(p + *off + CEM_CHILDREN) : 0;
+		uint32_t hijos = ee_u32(p + *off + (ee_u32(p + *off + 4) == EE_CEM_VERSION_2 ?
+			CEM_CHILDREN : CEM3_CHILDREN));
 
 		while (nivel > 0 && faltan[nivel - 1] == 0)
 			nivel--;

@@ -1,0 +1,53 @@
+# Guerreros del mar: del naufragio en Creta a la ciudadela de Argos, y dos aldeas aqueas menos.
+mision 2
+hasta d5
+espera 3
+construye c36 72,12 ciudadanos
+hasta c36=1
+entrena c313 1
+hasta c313=1
+sube ciudadanos c313
+sube c12 c313
+sube c422 c313
+espera 40
+baja c313 93,54
+espera 45
+mueve ciudadanos 81,70
+mueve c12 84,70
+mueve c422 83,71
+hasta d20
+construye c41 z1 ciudadanos
+hasta d24
+reparte comida=4 madera=3 oro=1 hierro=1
+caza 25
+mantiene c32 20
+hasta madera=225
+construye c34 83,66 ciudadanos:4
+hasta c34=1
+construye c36 92,51 ciudadanos:4
+hasta c36=1
+mantiene c108 8
+mantiene c32 34
+epoca
+hasta epoca=3
+reparte comida=1 madera=3 oro=2 hierro=3
+investiga 3080
+construye c54 78,66 ciudadanos:4
+hasta c54=1
+investiga 3060
+construye c34 86,74 ciudadanos:4
+hasta t3080 t3060
+mantiene c21 30
+mantiene c10 30
+mejora c21 0
+mejora c10 0
+mejora c21 1
+mejora c10 3
+hasta c21=28 c10=28
+avanza c21 62,74
+avanza c10 66,73
+espera 40
+mata c21 c136
+mata soldados o51
+mata soldados o50
+hasta d22

@@ -62,6 +62,10 @@ build/ee-play espacio.scn --assets "RUTA/Empire Earth - The Art of Conquest/Data
     --also "RUTA/Empire Earth/Data/data.ssa" --escaramuza
 # Comprobacion del generador (caminos, inicios, recursos, orillas y repeticion exacta)
 build/ee-mapa --check --assets RUTA/Data/data.ssa
+# Con el reparto de arboles y peces de las partidas guardadas antiguas
+build/ee-mapa --antiguo --semilla 7 --tamano 3 --png antes.png
+# Con el generador de las versiones 18 a 24 de red (tambien con --check)
+build/ee-mapa --anterior --semilla 7 --tamano 3 --png anterior.png
 
 # Prototipo: pasar data.ssa para activar fuentes, tasas y desbloqueos reales
 build/ee-play RUTA/Campaigns/EELearningCampaign.ssa "scenarios/een1ve1s_elementos básicos.scn" \
@@ -136,10 +140,18 @@ stderr.
 de unidades y edificios de cada uno (nombre y clase estático/móvil) y el listado con celda, posición en el marco
 del juego, posición en la rejilla y altura del terreno; al final dice cuántos registros tienen la `z` del terreno.
 
-`ee-scn ... disparadores` imprime cadenas del segundo bloque, no acciones ejecutables. En `elementos básicos` aparecen
-etiquetas `Create P1 Citizen in start` y `Create P1 F Citizen in start`; en `combate y defensa`, `Create P1 5 Citizens`.
-Sus argumentos binarios aún no se interpretan; las unidades del escenario salen de los registros de jugador, no de
-estas etiquetas.
+`ee-scn ... disparadores` escribe el guion entero: textos de la misión, disparadores con sus condiciones y efectos,
+objetos y zonas; con `--assets data.ssa`, también el nombre de cada clase. `ee-scn ... inicio` da la época, los recursos y
+las tecnologías con que empieza cada jugador.
+
+`ee-guion censo CAMPAÑA.ssa…` lee los guiones de campañas enteras, en el orden de sus misiones, y cuenta qué condiciones y
+efectos usan. Falla si algún escenario no se lee exacto. Tiene otras tres órdenes, con `data.ssa` delante:
+
+- `ee-guion corre DATOS.ssa CAMPAÑA.ssa [--mision N] [--segundos N] [--traza] [--objeto N]` juega cada misión sin que nadie mande. A la mitad la guarda,
+  la carga y sigue con las dos partidas, que han de acabar iguales. Escribe una huella que ha de ser la misma en 64 y 32 bits.
+- `ee-guion juega DATOS.ssa CAMPAÑA.ssa ÓRDENES.txt [--mapa] [--traza] [--dificultad 0..2]` juega una misión con las órdenes de un fichero de
+  `tools/misiones/` y dice si se gana. `--mapa` enseña, al parar, dónde está cada cosa.
+- `ee-guion pruebas DATOS.ssa` comprueba las condiciones y los efectos, uno a uno.
 
 **El terreno es un rombo girado 45°.** El bloque de terreno del `.scn` no guarda «celdas y vértices de la rejilla»
 sino la semirrejilla del rombo: un registro de alturas y un valor de 16 bits (tipo y agua) por vértice del rombo. `ee-scn alturas` y `ee-scn celdas` imprimen las rejillas de `ancho × alto` derivadas de él (la
@@ -195,7 +207,8 @@ medido (la escala provisional `--world-scale` ya no existe). El ritmo de recolec
 la de uno de ellos o su `Data`. Si solo se indica la expansión, `--also base-data.ssa` le da los modelos que no trae.
 *Escaramuza* abre la configuración de la partida: mapa (los escenarios de `Campaigns` y los `.scn` sueltos de
 `Scenarios`), época inicial, máximo de unidades en el mapa (de 100 a 9000), ritmo de recolección, reservas iniciales (las del motor o cuatro de las originales) y
-rival activo o que solo se defiende. Los mapas de campaña se juegan como escaramuza, sin sus guiones. Si el motor lleva
+rival activo o que solo se defiende. Ahí los mapas de campaña van sin su guion; con él se juegan en
+*Campañas*. Si el motor lleva
 el generador de mapas (`ee/mapgen.h`), se puede elegir además un mapa aleatorio con su tamaño, bioma, forma y semilla.
 Se maneja con el ratón (la rueda desplaza la lista) o con flechas, `Tab`, `Intro` y `Esc`; en la lista también valen
 `RePág`/`AvPág` e `Inicio`/`Fin`, y la flecha derecha pasa a las reglas. Durante la partida, `Esc` cancela lo que haya a
@@ -203,9 +216,12 @@ medias y, si no hay nada, abre la pausa, igual que `P` y `Q`; la simulación se 
 `R` reinicia. Reiniciar, abandonar y salir en mitad de una partida piden confirmación. Se puede guardar y cargar desde la pausa o con `F5` y `F9`
 (`{` y `}` en `--teclas`), y se guarda sola; `--mapa TEXTO` deja elegido un escenario por su nombre, para las capturas; `--partidas CARPETA` dice dónde ([GUARDADO.md](GUARDADO.md)). Las opciones (sombras, bordes
 suaves, pantalla y tamaño de la ventana) se recuerdan entre sesiones. En las capturas, `--teclas` admite `^`,
-`_`, `<` y `>` como flechas, `!` como `Intro`, `~` como `Esc`, `|` como `Tab`, `@` y `$` como un clic izquierdo y derecho en
+`_`, `<` y `>` como flechas, `!` como `Intro`, `~` como `Esc`, `|` como `Tab`, `%` como `F4` (la vista del ejército, en la partida), `&` como `F1` (los objetivos de una misión), `@` y `$` como un clic izquierdo y derecho en
 `--raton`, y `#` pone `Ctrl` a la tecla que sigue. Sin
 `--menu` todo sigue como antes: `Esc` cierra la ventana y `R` reinicia sin preguntar.
+
+**Misiones.** `ee-play CAMPAÑA.ssa --assets data.ssa --mision N [--dificultad facil|media|dificil]` abre la misión N de esa campaña, con su guion. Para las
+capturas, `--pantalla campanas` y `--pantalla mision` abren esas dos pantallas del menú. Cómo funciona por dentro, en [CAMPANAS.md](CAMPANAS.md).
 
 **Cámara.** Empieza sobre la capital propia, o sobre las unidades propias si no hay capital, y no se aleja más de 28
 celdas ni se acerca a menos de 4, sea cual sea el tamaño del mapa; tampoco sale de sus límites. `--centro` y
@@ -380,6 +396,7 @@ build/ee-view "RUTA/Empire Earth - The Art of Conquest/Data/data.ssa" models/cra
 lanza las herramientas sobre los datos de los dos juegos y todos sus escenarios de campaña. Cada comprobación tiene que
 terminar bien y dar la misma salida en los dos anchos. Los datos se buscan en `input_share/`; `EE_BASE` y `EE_AOC`
 indican otros directorios `Data`, `TAREAS=N` limita las comprobaciones simultáneas y `CONSERVA=1` guarda los registros.
+Incluye las reglas del guion, las 63 misiones durante diez minutos y las que se juegan enteras (`tools/misiones/`).
 Los fallos ya conocidos, con su causa, están en `tools/verifica-conocidos.txt`: si aparece uno nuevo o uno conocido
 cambia, termina con error.
 

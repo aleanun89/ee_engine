@@ -5,13 +5,27 @@
 #include <math.h>
 #include <stdlib.h>
 
-/* En los datos, el cuerpo a cuerpo llega como mucho a 1,3 y el tiro mas corto, a 2. */
+/* Las flechas pasan por encima de las murallas porque asi se ha decidido para este motor.
+ * En los datos, el cuerpo a cuerpo llega como mucho a 1,3 y el tiro mas corto, a 2. */
 #define ALCANCE_CUERPO 1.5f
+
+#define DANO_FLECHA 1u /* damage_type de arcos, ballestas y hondas */
+
+static int de_lejos(const ee_economy_object *tirador, const ee_economy_object *objetivo)
+{
+	return tirador && objetivo && tirador->attack_range > ALCANCE_CUERPO && !tirador->air &&
+		!objetivo->air;
+}
+
+int ee_tiro_por_encima(const ee_economy_object *tirador, const ee_economy_object *objetivo)
+{
+	return de_lejos(tirador, objetivo) &&
+		(tirador->indirect_fire || tirador->damage_type == DANO_FLECHA);
+}
 
 int ee_tiro_rasante(const ee_economy_object *tirador, const ee_economy_object *objetivo)
 {
-	return tirador && objetivo && tirador->attack_range > ALCANCE_CUERPO &&
-		!tirador->indirect_fire && !tirador->air && !objetivo->air;
+	return de_lejos(tirador, objetivo) && !ee_tiro_por_encima(tirador, objetivo);
 }
 
 int ee_tiro_cortado(float a0, float b0, float a1, float b1, ee_tiro_para para, void *datos,

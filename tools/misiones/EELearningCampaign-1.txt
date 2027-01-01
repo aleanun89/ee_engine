@@ -1,0 +1,17 @@
+# Elementos basicos: los tres ciudadanos van a la colina, levantan el Capitolio, recogen y son seis.
+mision 1
+elige ciudadanos
+hasta d2
+espera 3
+mueve ciudadanos z5
+hasta d4 d5
+construye c41 z5
+hasta d8
+reparte madera=1
+hasta d9
+espera 22
+mueve ciudadanos:2 z1
+espera 30
+recoge ciudadanos:2 comida z1
+hasta d10
+mantiene c32 6

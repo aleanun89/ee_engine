@@ -244,7 +244,8 @@ static void prueba_tiros(const ee_economy_db *eco)
 	}
 	printf("atacan de lejos: %d en linea recta y %d por encima\n", directo, indirecto);
 	espera(directo > 0 && indirecto > 0, "hay quien tira recto y quien tira por encima");
-	espera(ee_tiro_rasante(arquero, objetivo) && arquero->projectile == 98, "el arquero, recto");
+	espera(!ee_tiro_rasante(arquero, objetivo) && ee_tiro_por_encima(arquero, objetivo) &&
+		arquero->projectile == 98, "el arquero, por encima");
 	espera(mazo && !ee_tiro_rasante(mazo, objetivo), "el cuerpo a cuerpo no dispara");
 	espera(volador >= 0 && !ee_tiro_rasante(arquero, &eco->objects[volador]) &&
 		!ee_tiro_rasante(&eco->objects[volador], objetivo), "nada para el tiro si uno vuela");

@@ -1,0 +1,36 @@
+# Edificios especializados: dos ejercitos y una flota vandalos, y tres maravillas en Cartago.
+mision 7
+hasta d1
+elige soldados
+hasta d2
+mata soldados o111
+mata soldados o112
+hasta d4
+mueve soldados z48
+hasta d5 o16
+espera 53
+elige o16
+hasta d6
+construye c37 z63 ciudadanos:6
+hasta d7
+construye c37 z63 ciudadanos:6
+entrena c22 8
+hasta d8
+espera 4
+mata soldados o93
+mata soldados o92
+hasta d11
+espera 11
+construye c59 z50 ciudadanos
+hasta d13
+espera 22
+entrena c257 8
+hasta c257=7
+mata barcos o3
+hasta d17
+construye c658 z23 ciudadanos
+hasta d19
+mata soldados o113
+hasta d20
+espera 2
+construye c58 z23 ciudadanos

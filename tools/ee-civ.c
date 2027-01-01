@@ -718,7 +718,7 @@ static void partida_combate(const datos *d)
 	comprueba(casi(arriba, llano), "cuesta arriba, lo de siempre");
 	ee_sk_free(&m);
 
-	/* un 20 por ciento mas de radio: llega a quien esta justo fuera */
+	/* un 20 por ciento mas de radio: llega a quien esta justo fuera, con su anillo */
 	radio = ee_economy_get(d->eco, BOMBARDA)->blast_radius * CELDA;
 	comprueba(radio > 0.0f, "la bombarda estalla");
 	for (k = 0; k < 2; k++) {
@@ -726,8 +726,8 @@ static void partida_combate(const datos *d)
 
 		nueva(d, &m, 5, k ? &g : NULL, NULL);
 		a = nuevo(&m, BOMBARDA, 0, 40.0f, 40.0f);
-		b = nuevo(&m, EE_SK_HOUSE_ID, 1, 44.0f, 40.0f);
-		cerca = nuevo(&m, EE_SK_HOUSE_ID, 1, 44.0f, 40.0f + radio * 1.1f);
+		b = nuevo(&m, EE_SK_CITIZEN_ID, 1, 44.0f, 40.0f);
+		cerca = nuevo(&m, EE_SK_CITIZEN_ID, 1, 44.0f, 40.0f + radio * EE_SK_ZONA_BORDE * 1.1f);
 		comprueba(quita(&m, a, b) > 0.0f, "da en el blanco");
 		comprueba((m.entities[cerca].hp < m.entities[cerca].max_hp) == k, "area 20");
 		ee_sk_free(&m);

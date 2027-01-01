@@ -1,0 +1,24 @@
+# Obtencion de comida: avestruces, un muelle con su balsa, un granero con granjas y 250 de oro.
+mision 3
+reparte comida=3 madera=1
+mantiene c32 17
+mata ciudadanos:4 c325
+hasta d7
+mueve ciudadanos:2 z15
+hasta d8
+construye c36 z6 ciudadanos:3
+hasta d9
+entrena c108 2
+hasta d10 c108=1
+hasta madera=200
+construye c52 z18 ciudadanos:3
+hasta c52=1 madera=100
+construye c42 z18 ciudadanos:3
+hasta d12 madera=100
+construye c42 z18 ciudadanos:3
+espera 40
+mueve ciudadanos:1 z8
+hasta d13
+construye c43 63,58 ciudadanos:4
+recoge ciudadanos:6 oro 63,55
+reparte comida=2 madera=1 oro=3

@@ -56,6 +56,7 @@ int religion_linea_males(const ee_sk_match *m, const ee_sk_entity *e, char *buf,
 
 /* 1 si ha escrito un aviso: te han convertido a alguien, o te cae una calamidad. */
 int religion_vigila(play_game *g);
+void religion_pinta_ausentes(const play_game *g, ee_framebuffer *fb);
 
 /* Zonas de los templos y las universidades: con uno seleccionado, al elegir donde va (y ahi, si
  * `hay_sitio`) y, las de los templos, al apuntar una calamidad. */

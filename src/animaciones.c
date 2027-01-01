@@ -347,6 +347,7 @@ int ee_anim_ancla(const void *datos, size_t n, const ee_cem *nodo, const char *n
 {
 	const unsigned char *d = (const unsigned char *)datos;
 	size_t p = nodo->chunk_offset, paso, largo = strlen(nombre);
+	int tres = nodo->version == EE_CEM_VERSION_3;
 	uint32_t puntos, i;
 	int cual = -1, k;
 	float v[3];
@@ -354,14 +355,14 @@ int ee_anim_ancla(const void *datos, size_t n, const ee_cem *nodo, const char *n
 
 	if (!nodo->has_mesh || !nodo->matrices || p > n || n - p < CEM_CABECERA)
 		return -1;
-	puntos = ee_u32(d + p + 0x10);
-	p += CEM_CABECERA - 4;
-	if (puntos > 4096 || salta(d, n, &p) != 0 || avanza(n, &p, 12) != 0)
+	puntos = tres ? nodo->anclas : ee_u32(d + p + 0x10);
+	p = tres ? nodo->ancla_nombres : p + CEM_CABECERA - 4;
+	if (puntos > 4096 || p > n || (!tres && (salta(d, n, &p) != 0 || avanza(n, &p, 12) != 0)))
 		return -1;
-	for (i = 0; i < nodo->n_lods; i++)
+	for (i = 0; !tres && i < nodo->n_lods; i++)
 		if (avanza(n, &p, 4 + (size_t)nodo->lod_tris[i] * 12) != 0)
 			return -1;
-	for (k = 0; k < nodo->n_materials; k++)
+	for (k = 0; !tres && k < nodo->n_materials; k++)
 		if (salta(d, n, &p) != 0 || avanza(n, &p, 12 + (size_t)nodo->n_lods * 8) != 0 ||
 			salta(d, n, &p) != 0)
 			return -1;
@@ -375,10 +376,12 @@ int ee_anim_ancla(const void *datos, size_t n, const ee_cem *nodo, const char *n
 	}
 	if (fotograma < 0 || fotograma >= nodo->n_frames)
 		fotograma = 0;
-	paso = 4 + (size_t)nodo->n_verts * 32 + (size_t)puntos * 12 + CEM_COLA;
+	paso = tres ? nodo->ancla_paso :
+		4 + (size_t)nodo->n_verts * 32 + (size_t)puntos * 12 + CEM_COLA;
 	if (cual < 0 || (size_t)fotograma + 1 > (n - p) / paso)
 		return -1;
-	p += (size_t)fotograma * paso + 4 + (size_t)nodo->n_verts * 32 + (size_t)cual * 12;
+	p = (tres ? nodo->ancla_puntos : p + 4 + (size_t)nodo->n_verts * 32) +
+		(size_t)fotograma * paso + (size_t)cual * 12;
 	for (k = 0; k < 3; k++)
 		v[k] = real(d + p + 4 * (size_t)k);
 	m = nodo->matrices + (size_t)fotograma * EE_CEM_MATRIX;

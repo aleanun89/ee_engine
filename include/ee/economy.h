@@ -117,7 +117,10 @@ typedef struct {
 	/* +568: su fila de dbupgrade.dat, o 0, y la parte que sube cada estadistica con un
 	 * punto, por EE_MEJORA_* (ee/mejoras.h); 0 en las que no se mejoran. */
 	uint32_t upgrade_row;
-	float upgrade[4 + EE_ARMOURS + 1];
+	float upgrade[4 + EE_ARMOURS + 2];
+	/* Blindaje de los portaaviones, que es propio: la parte de cualquier golpe que no les hace
+	 * nada, de 0 a 1. Lo pone ee_mejoras_carga. */
+	float plating;
 } ee_economy_object;
 
 /* Efecto de area que cura (dbareaeffect.dat, tipo 1). */

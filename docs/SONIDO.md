@@ -284,6 +284,7 @@ su azar. Sin dispositivo, sin SDL, con `--sin-sonido`, `--check` o `--captura`, 
 - **Sin recortes ni chasquidos:** un limitador mira 64 cuadros por delante y baja el conjunto antes de que se pase; las voces entran en
   1 ms, acaban en 3 y se cortan en 8.
 - **Volumen** general, de efectos (lo del mapa) y de música en Opciones; F8 calla y vuelve a sonar.
+- **Narración** de una misión: trae su propia música, así que la del menú se apaga en 0,6 s y vuelve en 1,5 s (`hace_sitio`).
 - Los `.wav` salen de `data.ssa` y se decodifican la primera vez que suenan. La carpeta portable no necesita nada más.
 
 Las calamidades y las habilidades de los robots suenan con lo que cita su fila de `dbcalamity.dat`, repetido cada 4 s mientras duran (ritmo propio); el rayo del huracán es el 374,

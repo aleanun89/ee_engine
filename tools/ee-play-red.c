@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Partida en red de ee-play; ver ee-play-red.h. */
 #include "ee-play-red.h"
+#include "ee-play-campana.h"
 
 #include "ee-play-civs.h"
 #include "ee-play-diplomacia.h"
@@ -9,6 +10,7 @@
 #include "ee-play-niebla.h"
 #include "ee-play-poderes.h"
 #include "ee-play-religion.h"
+#include "ee-play-trucos.h"
 #include "ee/caracter-ia.h"
 #include "ee/ee.h"
 #include "ee/mapgen.h"
@@ -192,6 +194,10 @@ int manda_orden(play_game *g, const ee_orden *o, ee_orden_resultado *r)
 
 	if (!r)
 		r = &aqui;
+	if (campana_cine(g)) {
+		memset(r, 0, sizeof *r);
+		return 0;
+	}
 	if (!g->red)
 		return ee_orden_aplica(&g->skirmish, mi_equipo, o, r);
 	if (ee_orden_vale(o) != 0) {
@@ -381,7 +387,8 @@ static void apunta(play_menu *mn, int quien, const char *texto)
 		memmove(&red->mensaje[0], &red->mensaje[1], (RED_MENSAJES - 1) * sizeof red->mensaje[0]);
 		red->n_mensajes--;
 	}
-	snprintf(red->mensaje[red->n_mensajes].texto, sizeof red->mensaje[0].texto, "%s", texto);
+	snprintf(red->mensaje[red->n_mensajes].texto, sizeof red->mensaje[0].texto, "%.*s",
+		(int)sizeof red->mensaje[0].texto - 1, texto);
 	red->mensaje[red->n_mensajes].quien = quien;
 	red->mensaje[red->n_mensajes].ms = mn->g->reloj_ms;
 	red->n_mensajes++;
@@ -405,6 +412,23 @@ int red_escribe(char *texto, size_t caben, int c)
 	return 1;
 }
 
+/* Sin nadie mas en la partida: lo escrito se queda en la pantalla y puede ser un truco. */
+static void dice_a_solas(play_menu *mn, const char *s)
+{
+	char texto[EE_RED_CHAT + 8], respuesta[400], *linea, *fin;
+
+	snprintf(texto, sizeof texto, "T\xfa: %s", s);
+	apunta(mn, 0, texto);
+	if (!trucos_prueba(mn->g, s, respuesta, sizeof respuesta))
+		return;
+	for (linea = respuesta; linea; linea = fin) {
+		fin = strchr(linea, '\n');
+		if (fin)
+			*fin++ = '\0';
+		apunta(mn, -1, linea);
+	}
+}
+
 void red_dice(play_menu *mn)
 {
 	const char *s = mn->red.chat;
@@ -413,7 +437,16 @@ void red_dice(play_menu *mn)
 		s++;
 	if (*s && mn->red.r)
 		ee_red_dice(mn->red.r, s);
+	else if (*s && !mn->g->en_red)
+		dice_a_solas(mn, s);
 	mn->red.chat[0] = '\0';
+}
+
+void red_olvida_charla(play_menu *mn)
+{
+	mn->red.n_mensajes = 0;
+	mn->red.chat[0] = '\0';
+	mn->red.escribe = 0;
 }
 
 /* --------------------------------------------------------------- opciones */

@@ -32,6 +32,9 @@ typedef struct {
 	char texture[EE_GRAPHICS_PATH_MAX + 1];
 	/* "textures/sha_x" (sombra); vacio si el registro no trae ninguna. */
 	char shadow[EE_GRAPHICS_PATH_MAX + 1];
+	/* Las dos primeras texturas de los huecos que siguen, que no son de sombra: la granja
+	 * trae ahi sus surcos y su trigo. Vacias si no hay. */
+	char extra[2][EE_GRAPHICS_PATH_MAX + 1];
 } ee_graphic;
 
 typedef struct {

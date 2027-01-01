@@ -91,6 +91,7 @@ static void llena(vista_muro *v, const ee_sk_match *m, int team, int guia)
 {
 	const ee_sk_entity *capital = &m->entities[m->capital[team]], *g = &m->entities[guia];
 	const float lejos = (float)LADO; /* de sobra: la vista mide la mitad */
+	fuentes_zona zona;
 	int cx, cy, i, j;
 	size_t k;
 
@@ -108,13 +109,16 @@ static void llena(vista_muro *v, const ee_sk_match *m, int team, int guia)
 			int paso = celda < 0 ? EE_PASO_FUERA : ee_paths_type(m->caminos, celda);
 
 			/* a lo que no llega el tampoco llega nadie andando desde fuera, o es de otro */
-			if (paso == EE_PASO_FUERA || paso == EE_PASO_CERRADO || paso == EE_PASO_AGUA ||
+			if (paso == EE_PASO_FUERA || paso == EE_PASO_CERRADO || paso == EE_PASO_RISCO ||
+				paso == EE_PASO_AGUA ||
 				paso == EE_PASO_ESPACIO || (paso == EE_PASO_TIERRA && v->zona &&
 				ee_paths_zone(m->caminos, v->clase, celda) != v->zona))
 				v->que[j][i] = C_CERRADA;
 		}
-	for (k = 0; k < m->n_sources; k++) {
-		const ee_sk_source *s = &m->sources[k];
+	zona = fuentes_en(m, capital->x - lejos, capital->y - lejos, capital->x + lejos,
+		capital->y + lejos);
+	while ((i = fuentes_sigue(&zona)) >= 0) {
+		const ee_sk_source *s = &m->sources[i];
 
 		if (s->remaining > 0.0f && fabsf(s->x - capital->x) < lejos && fabsf(s->y - capital->y) < lejos)
 			ocupa(v, s->x, s->y, (int)lado_huella(m, s->object_id), C_HUECO);

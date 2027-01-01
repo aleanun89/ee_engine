@@ -3,6 +3,7 @@
  * dibujo de unidades, edificios y objetos del mapa. */
 #define _POSIX_C_SOURCE 200809L
 #include "ee-play-navega.h"
+#include "ee-play-campana.h"
 #include "ee-play-efectos.h"
 #include "ee-play-escena.h"
 #include "ee-play-gpu.h"
@@ -133,6 +134,110 @@ static int busca_textura_material(const play_game *g, const ee_cem *m, int mat,
 static play_model **g_filas;
 static size_t g_n_filas;
 
+/* La granja. Su modelo es un marco sin textura (fx_dummy_farm) y el grafico da aparte la de
+ * los ocho surcos, vistos desde arriba, y la del trigo. El juego original monta el resto por
+ * su cuenta; aqui, una hilera de trigo de pie en cada surco, con la altura que tienen las
+ * caras verticales del marco. Donde va cada hilera sale de la textura. */
+#define GRANJA_SURCOS 8
+#define GRANJA_REPITE 5.0f /* veces que cabe el trigo a lo largo de un surco */
+
+/* 1 si es una parcela: un marco a ras de suelo sin ninguna textura. */
+static int es_parcela(const play_model *pm)
+{
+	int i, j;
+
+	if (pm->max[2] - pm->min[2] > 0.1f * (pm->max[0] - pm->min[0]))
+		return 0;
+	for (i = 0; i < pm->n_nodes; i++)
+		for (j = 0; j < EE_CEM_MAX_MATERIALS; j++)
+			if (pm->has_tex[i][j])
+				return 0;
+	return 1;
+}
+
+static void rectangulo(ee_cem *m, uint32_t cual, const float esquina[4][5], const float normal[3])
+{
+	static const uint32_t orden[6] = { 0, 1, 2, 2, 1, 3 };
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		ee_cem_vertex *v = &m->verts[4 * cual + (uint32_t)i];
+
+		memcpy(v->f, esquina[i], 3 * sizeof(float));
+		memcpy(v->f + 3, normal, 3 * sizeof(float));
+		v->f[6] = esquina[i][3];
+		v->f[7] = esquina[i][4];
+	}
+	for (i = 0; i < 6; i++)
+		m->indices[6 * cual + (uint32_t)i] = 4 * cual + orden[i];
+}
+
+static void malla_de_rectangulos(ee_cem *m, uint32_t n)
+{
+	memset(m, 0, sizeof *m);
+	m->verts = ee_calloc(4 * n, sizeof *m->verts);
+	m->indices = ee_calloc(6 * n, sizeof *m->indices);
+	m->lod_index = ee_calloc(1, sizeof *m->lod_index);
+	m->n_verts = 4 * n;
+	m->n_indices = 6 * n;
+	m->n_lods = 1;
+	m->n_tris = m->lod_tris[0] = m->lod_main[0] = 2 * n;
+	m->has_mesh = 1;
+	m->radius = 0.75f;
+}
+
+static int carga_parcela(play_game *g, play_model *pm, const ee_graphic *grafico)
+{
+	static const float arriba[3] = { 0.0f, 0.0f, 1.0f }, frente[3] = { 0.0f, -0.6f, 0.8f };
+	float x0 = pm->min[0], x1 = pm->max[0], y0 = pm->min[1], y1 = pm->max[1];
+	float z0 = pm->min[2], z1 = pm->max[2];
+	const float suelo[4][5] = { { x0, y1, z0, 0.0f, 0.0f }, { x0, y0, z0, 0.0f, 1.0f },
+		{ x1, y1, z0, 1.0f, 0.0f }, { x1, y0, z0, 1.0f, 1.0f } };
+	ee_image textura[2];
+	int i, idx, archivo;
+
+	for (i = 0; i < 2; i++) {
+		archivo = 0;
+		idx = grafico->extra[i][0] ? busca_textura(g, grafico->extra[i], &archivo) : -1;
+		if (idx < 0 || carga_textura_entrada(archivo_de(g, archivo), idx, 0, &textura[i]) != 0) {
+			if (i)
+				ee_image_free(&textura[0]);
+			return -1;
+		}
+	}
+	for (i = 0; i < pm->n_nodes; i++)
+		ee_cem_free(&pm->node[i]);
+	pm->n_nodes = 2;
+	malla_de_rectangulos(&pm->node[0], 1);
+	rectangulo(&pm->node[0], 0, suelo, arriba);
+	malla_de_rectangulos(&pm->node[1], GRANJA_SURCOS);
+	for (i = 0; i < GRANJA_SURCOS; i++) {
+		float y = y1 - (y1 - y0) * ((float)i + 0.5f) / (float)GRANJA_SURCOS;
+		float u = 0.37f * (float)i; /* que no salgan todas iguales */
+		const float hilera[4][5] = { { x0, y, z1, u, 0.0f }, { x0, y, z0, u, 1.0f },
+			{ x1, y, z1, u + GRANJA_REPITE, 0.0f }, { x1, y, z0, u + GRANJA_REPITE, 1.0f } };
+
+		rectangulo(&pm->node[1], (uint32_t)i, hilera, frente);
+	}
+	for (i = 0; i < 2; i++) {
+		pm->tex[i][0] = textura[i];
+		pm->has_tex[i][0] = 1;
+	}
+	return 0;
+}
+
+/* Lo que gira sola una pieza: lo dice su nombre, orbital_cw_375_1 u orbital_ccw_375_1. Que
+ * sean grados por segundo es una suposicion: con vueltas por minuto los peces y las ratas
+ * irian disparados. */
+static float giro_de(const ee_cem *pieza)
+{
+	if (!strncmp(pieza->name, "orbital_cw_", 11))
+		return -(float)strtoul(pieza->name + 11, NULL, 10);
+	if (!strncmp(pieza->name, "orbital_ccw_", 12))
+		return (float)strtoul(pieza->name + 12, NULL, 10);
+	return 0.0f;
+}
+
 /* Carga los nodos con malla del modelo del grafico y su textura. La textura
  * citada por dbgraphics.dat manda sobre los nombres del nodo: se ha medido que
  * el nombre del nodo no siempre es una textura del archivo (por ejemplo
@@ -169,6 +274,9 @@ static void carga_modelo(play_game *g, play_model *pm, const ee_graphic *grafico
 	for (i = 0; i < pm->n_nodes; i++) {
 		float bmin[3], bmax[3];
 
+		pm->giro[i] = giro_de(&pm->node[i]);
+		if (pm->giro[i] != 0.0f && strstr(grafico->model, "amb_fishies"))
+			pm->banco = 1;
 		if (ee_mesh_bounds(&pm->node[i], bmin, bmax) != 0)
 			continue;
 		if (primero) {
@@ -232,6 +340,9 @@ static void carga_modelo(play_game *g, play_model *pm, const ee_graphic *grafico
 				pm->has_tex[i][j] = 1;
 		}
 	}
+	pm->parcela = es_parcela(pm);
+	if (pm->parcela)
+		(void)carga_parcela(g, pm, grafico);
 	pm->state = 1;
 }
 
@@ -577,6 +688,8 @@ typedef struct {
 	 * el centro del modelo y no valen ni (dir_x, dir_y) ni la pendiente */
 	const float *apunta;
 	int mezcla; /* EE_BLEND_* */
+	float sube_x, sube_y; /* cuanto sube por celda, para lo que se tiende sobre una cuesta */
+	float gira; /* por cuanto se multiplica lo que giran sus piezas; 0, paradas */
 } modelo_puesto;
 
 static ee_suavizado *g_capa;
@@ -589,21 +702,6 @@ unsigned long tope_triangulos(void)
 void modelos_en_capa(ee_suavizado *capa)
 {
 	g_capa = capa;
-}
-
-/* 1 si es una parcela: un marco a ras de suelo sin ninguna textura, como el modelo
- * de la granja (fx_dummy_farm), que no trae mas aspecto que ese. */
-static int es_parcela(const play_model *pm)
-{
-	int i, j;
-
-	if (pm->max[2] - pm->min[2] > 0.1f * (pm->max[0] - pm->min[0]))
-		return 0;
-	for (i = 0; i < pm->n_nodes; i++)
-		for (j = 0; j < EE_CEM_MAX_MATERIALS; j++)
-			if (pm->has_tex[i][j])
-				return 0;
-	return 1;
 }
 
 /* Lo que se levanta una parcela, en celdas: su fondo coincide con el suelo. */
@@ -662,6 +760,13 @@ static void matriz_modelo(const modelo_puesto *p, ee_mat4 *out)
 	ee_mat4_mul(out, out, &giro);
 	ee_mat4_scale(out, p->escala, p->escala, p->escala);
 	ee_mat4_translate(out, -cx, -cy, -pm->min[2]);
+	if (p->sube_x != 0.0f || p->sube_y != 0.0f) {
+		int k;
+
+		for (k = 0; k < 4; k++)
+			out->m[8 + k] += p->sube_x * (out->m[k] - (k == 3 ? p->x : 0.0f)) +
+				p->sube_y * (out->m[4 + k] - (k == 3 ? p->y : 0.0f));
+	}
 }
 
 /* Gira la hoja de una puerta sobre su bisagra, que es su lado mas cercano al poste
@@ -683,6 +788,48 @@ static void abre_hoja(const ee_cem *hoja, float abertura, ee_mat4 *modelo)
 	giro.m[4] = s;
 	giro.m[3] = s * bisagra;
 	giro.m[7] = bisagra - c * bisagra;
+	ee_mat4_mul(modelo, modelo, &giro);
+}
+
+static float g_reloj;
+
+void modelos_reloj(float t)
+{
+	g_reloj = t;
+}
+
+/* Gira la pieza sobre su propio eje Z, que con su origen esta en su matriz: medido en las
+ * 146 que hay. */
+static void gira_pieza(const ee_cem *pieza, int fotograma, float grados, ee_mat4 *modelo)
+{
+	const float *m = pieza->matrices;
+	float a = fmodf(grados, 360.0f) * 0.017453293f, c = cosf(a), s = sinf(a), eje[3], o[3], l;
+	ee_mat4 giro;
+	int i, j;
+
+	if (!m)
+		return;
+	if (fotograma > 0 && fotograma < pieza->n_frames)
+		m += (size_t)fotograma * EE_CEM_MATRIX;
+	for (i = 0; i < 3; i++) {
+		eje[i] = m[i * 4 + 2];
+		o[i] = m[i * 4 + 3];
+	}
+	l = sqrtf(eje[0] * eje[0] + eje[1] * eje[1] + eje[2] * eje[2]);
+	if (!(l > 1.0e-6f))
+		return;
+	for (i = 0; i < 3; i++)
+		eje[i] /= l;
+	ee_mat4_identity(&giro);
+	for (i = 0; i < 3; i++) {
+		for (j = 0; j < 3; j++)
+			giro.m[i * 4 + j] = eje[i] * eje[j] * (1.0f - c) + (i == j ? c : 0.0f);
+		giro.m[i * 4 + (i + 1) % 3] -= s * eje[(i + 2) % 3];
+		giro.m[i * 4 + (i + 2) % 3] += s * eje[(i + 1) % 3];
+	}
+	for (i = 0; i < 3; i++)
+		giro.m[i * 4 + 3] = o[i] - giro.m[i * 4] * o[0] - giro.m[i * 4 + 1] * o[1] -
+			giro.m[i * 4 + 2] * o[2];
 	ee_mat4_mul(modelo, modelo, &giro);
 }
 
@@ -709,6 +856,52 @@ void modelos_colores(const play_game *g)
 	}
 }
 
+/* Un pez de un banco. Con lo que dicen los datos (17 centesimas de celda y una vuelta cada
+ * nueve segundos) a la distancia normal son motas quietas: van mas deprisa, se dibujan
+ * mayores y saltan por turnos, con el morro arriba al salir y abajo al caer. */
+#define PEZ_PRISA 2.5f
+#define PEZ_TAMANO 1.7f
+#define PEZ_CADA 7.0f  /* segundos entre dos saltos del mismo pez */
+#define PEZ_SALTO 0.9f /* lo que dura uno */
+#define PEZ_ALTO 0.55f
+
+static void nada_pez(const ee_cem *pez, int i, float giro, float fase, ee_mat4 *modelo)
+{
+	const float *m = pez->matrices;
+	float bmin[3], bmax[3], c[3], t, u, frente[2], l;
+	ee_mat4 salto;
+	int k;
+
+	gira_pieza(pez, 0, giro * PEZ_PRISA * g_reloj + fase, modelo);
+	if (!m || ee_mesh_bounds(pez, bmin, bmax) != 0)
+		return;
+	for (k = 0; k < 3; k++)
+		c[k] = 0.5f * (bmin[k] + bmax[k]);
+	ee_mat4_identity(&salto);
+	for (k = 0; k < 3; k++) {
+		salto.m[k * 5] = PEZ_TAMANO;
+		salto.m[k * 4 + 3] = c[k] * (1.0f - PEZ_TAMANO);
+	}
+	t = fmodf(g_reloj + fase + (float)i * 2.3f, PEZ_CADA);
+	/* hacia donde nada: la tangente de su vuelta, que va al reves si su eje mira abajo */
+	if (m[10] < 0.0f)
+		giro = -giro;
+	frente[0] = giro > 0.0f ? m[7] - c[1] : c[1] - m[7];
+	frente[1] = giro > 0.0f ? c[0] - m[3] : m[3] - c[0];
+	l = sqrtf(frente[0] * frente[0] + frente[1] * frente[1]);
+	if (t >= 0.0f && t < PEZ_SALTO && l > 1.0e-4f) {
+		u = t / PEZ_SALTO;
+		for (k = 0; k < 2; k++) {
+			float sube = (1.0f - 2.0f * u) * frente[k] / l;
+
+			salto.m[8 + k] = PEZ_TAMANO * sube;
+			salto.m[11] -= PEZ_TAMANO * sube * c[k];
+		}
+		salto.m[11] += PEZ_ALTO * 4.0f * u * (1.0f - u);
+	}
+	ee_mat4_mul(modelo, modelo, &salto);
+}
+
 /* Dibuja un modelo en `fb` o, si `sombras` no es NULL, solo anade su sombra.
  * `radio_px` es su tamano, en pixeles o en texeles de sombra. Devuelve los
  * triangulos dibujados. */
@@ -728,13 +921,14 @@ static int dibuja_puesto(ee_framebuffer *fb, const ee_camera *cam, ee_sombras *s
 	draw.uv_a = 6;
 	draw.uv_b = 7;
 	draw.color[0] = draw.color[1] = draw.color[2] = 220;
-	if (es_parcela(pm)) {
+	if (pm->parcela) {
 		if (sombras)
 			return 0;
-		/* tierra labrada */
-		draw.color[0] = 116;
-		draw.color[1] = 88;
-		draw.color[2] = 58;
+		if (!pm->has_tex[0][0]) { /* sin sus texturas, tierra labrada */
+			draw.color[0] = 116;
+			draw.color[1] = 88;
+			draw.color[2] = 58;
+		}
 		draw.model.m[11] += PARCELA_SOBRE_SUELO;
 	}
 	draw.color[3] = 255;
@@ -753,6 +947,11 @@ static int dibuja_puesto(ee_framebuffer *fb, const ee_camera *cam, ee_sombras *s
 		draw.model = base;
 		if (p->abertura != 0.0f && !strcmp(m->name, "gate"))
 			abre_hoja(m, p->abertura, &draw.model);
+		if (pm->banco && pm->giro[i] != 0.0f)
+			nada_pez(m, i, pm->giro[i], 37.0f * (p->x + p->y), &draw.model);
+		else if (pm->giro[i] != 0.0f && p->gira > 0.0f) /* cada modelo, a su aire */
+			gira_pieza(m, p->fotograma, pm->giro[i] * p->gira * g_reloj + 37.0f * (p->x + p->y),
+				&draw.model);
 		draw.mesh = m;
 		draw.lod = elige_lod(m, radio_px);
 		if (!sombras && g_capa && g_capa->destino == fb) {
@@ -786,7 +985,7 @@ int dibuja_modelo(const play_game *g, ee_framebuffer *fb, const play_view *v,
 		int fotograma, float dir_x, float dir_y, float escala)
 {
 	modelo_puesto p = { pm, x, y, altura_xy(&g->terrain, x, y), 0.0f, 0.0f, equipo, fotograma,
-		dir_x, dir_y, escala, 0.0f, NULL, EE_BLEND_OPAQUE };
+		dir_x, dir_y, escala, 0.0f, NULL, EE_BLEND_OPAQUE, 0.0f, 0.0f, 1.0f };
 
 	return dibuja_puesto(fb, &v->cam, NULL, &p, radio_px);
 }
@@ -798,7 +997,7 @@ void dibuja_modelo_libre(play_game *g, ee_framebuffer *fb, const play_view *v,
 		float pendiente, float escala, int equipo, int fotograma, int mezcla)
 {
 	modelo_puesto p = { pm, pos[0], pos[1], pos[2], pendiente, 0.0f, equipo, fotograma, dir_x,
-		dir_y, escala, 0.0f, apunta, mezcla };
+		dir_y, escala, 0.0f, apunta, mezcla, 0.0f, 0.0f, 1.0f };
 	float radio_px;
 
 	if (!encuadra(v, pos[0], pos[1], pos[2], pm->radius * escala * (pm->por_origen ? 2.0f : 1.0f),
@@ -820,11 +1019,11 @@ static void sombra_puesto(ee_sombras *s, const modelo_puesto *p)
 	(void)dibuja_puesto(NULL, NULL, s, p, 0.6f * p->pm->radius * p->escala / s->texel);
 }
 
-void sombra_modelo(const play_game *g, ee_sombras *s, const play_model *pm, float x, float y,
-		float dir_x, float dir_y, float escala)
+void sombra_modelo(const play_game *g, ee_sombras *s, const play_model *pm, int fotograma, float x,
+		float y, float dir_x, float dir_y, float escala)
 {
-	modelo_puesto p = { pm, x, y, altura_xy(&g->terrain, x, y), 0.0f, 0.0f, -1, 0, dir_x, dir_y,
-		escala, 0.0f, NULL, EE_BLEND_OPAQUE };
+	modelo_puesto p = { pm, x, y, altura_xy(&g->terrain, x, y), 0.0f, 0.0f, -1, fotograma, dir_x, dir_y,
+		escala, 0.0f, NULL, EE_BLEND_OPAQUE, 0.0f, 0.0f, 1.0f };
 
 	sombra_puesto(s, &p);
 }
@@ -920,6 +1119,35 @@ static void coloca_a_flote(play_game *g, const ee_sk_entity *e, size_t indice, m
 	p->pendiente += a.cabeceo;
 }
 
+/* Tiende una parcela sobre el suelo: con su cuesta y tan alta como haga falta para que ninguna
+ * de sus esquinas ni sus lados quede debajo. */
+static void tiende_parcela(const play_game *g, modelo_puesto *p)
+{
+	float medio = 0.5f * (p->pm->max[0] - p->pm->min[0]) * p->escala, alto[3][3], falta = 0.0f;
+	int i, j;
+
+	for (i = 0; i < 3; i++)
+		for (j = 0; j < 3; j++) {
+			float a = (float)(i - 1) * medio, b = (float)(j - 1) * medio;
+
+			alto[i][j] = altura_xy(&g->terrain, p->x + a * p->dir_y + b * p->dir_x,
+				p->y - a * p->dir_x + b * p->dir_y);
+		}
+	{
+		/* lo que sube a lo largo de cada lado, y de ahi a los ejes del mapa */
+		float a = (alto[2][0] + alto[2][2] - alto[0][0] - alto[0][2]) / (4.0f * medio);
+		float b = (alto[0][2] + alto[2][2] - alto[0][0] - alto[2][0]) / (4.0f * medio);
+
+		for (i = 0; i < 3; i++)
+			for (j = 0; j < 3; j++)
+				falta = fmaxf(falta, alto[i][j] - p->z -
+					medio * (a * (float)(i - 1) + b * (float)(j - 1)));
+		p->sube_x = a * p->dir_y + b * p->dir_x;
+		p->sube_y = -a * p->dir_x + b * p->dir_y;
+	}
+	p->z += falta;
+}
+
 /* Coloca el modelo de una entidad de la escaramuza. 0 si no tiene. */
 static int coloca_entidad(play_game *g, const ee_sk_entity *e, size_t indice, modelo_puesto *p)
 {
@@ -947,7 +1175,12 @@ static int coloca_entidad(play_game *g, const ee_sk_entity *e, size_t indice, mo
 	p->pm = pose_entidad(g, e, indice, modelo_entidad(g, e), &p->fotograma, &retroceso);
 	p->x -= retroceso * e->dir_x;
 	p->y -= retroceso * e->dir_y;
-	p->escala = escala_modelo(g, e->type_id, e->building);
+	p->escala = escala_modelo(g, e->type_id, e->building) * campana_escala(g, e);
+	/* las helices y los rotores van mas deprisa que en su nombre, que a 200 grados por segundo
+	 * parecen parados; en tierra no giran, ni en una obra */
+	p->gira = e->under_construction || (e->aire && !(e->altura > 0.05f)) ? 0.0f : e->aire ? 3.0f : 1.0f;
+	if (p->pm->parcela)
+		tiende_parcela(g, p);
 	return 1;
 }
 

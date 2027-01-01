@@ -28,7 +28,7 @@ extern "C" {
 
 /* Sube si cambia cualquier mensaje, el numero de una orden o una regla de la partida: con otra
  * version no se juega. */
-#define EE_RED_VERSION 17
+#define EE_RED_VERSION 26
 #define EE_RED_PUERTO 47810       /* TCP, la partida */
 #define EE_RED_PUERTO_BUSCA 47811 /* UDP, para encontrarla */
 #define EE_RED_NOMBRE 25 /* con el cero */

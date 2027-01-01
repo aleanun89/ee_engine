@@ -81,6 +81,18 @@ COMPROBADOS; las unidades de tamaño y rapidez son SUPOSICION.
 - **Obra**: el edificio entero con los andamios de su época alrededor.
 - **Derrumbe**: 1,6 s con humo, y los escombros se quedan.
 
+## El hongo nuclear
+
+`tools/ee-play-nuclear.c`. COMPROBADO: los proyectiles de los tres bombarderos atómicos piden el efecto 64, de tipo 40, que en los datos es una sola
+imagen (`sfx_nukeblast`, de 3,5 a 25 celdas en 6 s). El archivo trae además `sfx_nuke_base.cem`, `sfx_nuke_top.cem` y `sfx_mushroomsmoke.sst`, que
+`dbgraphics.dat` no cita: cómo los usa el juego no se sabe y aquí no se dibujan.
+
+El hongo es PROPIO: bocanadas del humo y el fuego del juego (gráficos 482 y 857), con formas, colores y tiempos a ojo. Destello de 1,3 s, bola de
+fuego, onda de polvo, tronco y copa que rueda hasta los 17 s, y suelo quemado hasta los 75. Sobre el agua es vapor y no quema. El tamaño sale del
+radio de daño. Los misiles usan el mismo, más pequeño, y suenan como la bomba; las Furias, no.
+
+`--estallido N`, con `--captura`, enseña uno a las N décimas de caer. El humo por software se reparte entre hilos por franjas, sin cambiar la imagen.
+
 ## Suposiciones
 
 - Tiempos de cuerpo, hundimiento y derrumbe. En los datos los escombros duran 999 999 ms; aquí se quedan hasta que hay
@@ -107,6 +119,7 @@ COMPROBADOS; las unidades de tamaño y rapidez son SUPOSICION.
 ## Desconocido o sin hacer
 
 - El resto de los campos de cada fila (+0, +16 y +28 en adelante).
-- Los modelos con giro de torreta, ruedas u orugas: no se mueven por separado.
+- Los modelos con giro de torreta, ruedas u orugas: no se mueven por separado. Las hélices, los radares y los peces sí
+  ([FORMATOS.md](FORMATOS.md), «Piezas que giran solas»).
+- Los animales del mapa hacen su gesto de reposo, pero no andan.
 - La lanza del cazador no sale volando: el gesto acaba con la mano vacía.
-- Las 11 mallas `.cem` de versión 3 del juego base siguen sin leerse.

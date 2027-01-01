@@ -2,15 +2,21 @@
 /* ee-play: prototipo interactivo de control sobre escenarios reales. */
 #define _POSIX_C_SOURCE 200809L
 #include "ee-play-efectos.h"
+#include "ee-play-ejercito.h"
 #include "ee-play-sonido.h"
 #include "ee-play-musica.h"
 #include "ee-play-escena.h"
 #include "ee-play-niebla.h"
+#include "ee-play-nuclear.h"
 #include "ee-play-hud.h"
 #include "ee-play-banco.h"
+#include "ee-play-campana.h"
+#include "ee-play-misiones.h"
 #include "ee-play-gpu.h"
+#include "ee/campana.h"
 #include "ee/gpu.h"
 #include "ee-play-poderes.h"
+#include "ee-play-punteros.h"
 #include "ee-play-religion.h"
 #include "ee-play-maravillas.h"
 #include "ee-play-menu.h"
@@ -76,6 +82,8 @@ static void usage(void)
 		"                       --frames N, --shot PNG, --escaramuza, --sin-modelos\n"
 		"                       --centro X,Y --distancia K (camara inicial)\n"
 		"                       --escaramuza --captura PNG [--pasos N] (fotograma sin ventana)\n"
+		"                       --estallido N (con --captura: una bomba atomica en el centro, que cayo\n"
+		"                       hace N decimas)\n"
 		"                       --banco N [--banco-unidades N] (con --captura: mide N fotogramas,\n"
 		"                       con tantos soldados peleando en el centro; docs/RENDIMIENTO.md)\n"
 		"                       --seleccion N (deja seleccionada la entidad N del equipo 0 en la captura)\n"
@@ -87,10 +95,12 @@ static void usage(void)
 		"                       con el boton izquierdo apretado)\n"
 		"                       --tamano ANCHOxALTO (de la ventana o la captura; 1100x760)\n"
 		"                       --escala-unidad K (proporcion de las unidades; 0,5 por defecto)\n"
+		"                       CAMPANA.ssa --mision N [--dificultad facil, media o dificil] (la mision N de\n"
+		"                       esa campana, con su guion; en --teclas, & abre los objetivos)\n"
 		"                       --menu CARPETA --pantalla P --captura PNG (P: inicio, partida, opciones,\n"
 		"                       juego, pausa, guardar, cargar, victoria, derrota, civilizaciones,\n"
 		"                       civilizacion-nueva o civilizacion-copia; en --teclas, ^ _ < > son las flechas,\n"
-		"                       ! Intro, ~ Esc, | Tab, { F5, } F9 y @ un clic en --raton)\n"
+		"                       ! Intro, ~ Esc, | Tab, { F5, } F9, %% F4, & F1 y @ un clic en --raton)\n"
 		"                       --menu CARPETA --partidas CARPETA (donde se guardan)\n"
 		"                       --menu CARPETA --mapa TEXTO (deja elegido el escenario que lo lleve en el\n"
 		"                       nombre)\n"
@@ -176,12 +186,12 @@ static int carga_fuentes(play_game *g)
 	size_t n_placements = 0, i, capacity = 0, cap_objects = 0;
 	int rc = -1;
 
-	if (ee_scn_get_object_placements(&g->scenario, &placements, &n_placements, NULL) != 0)
+	if (ee_scn_get_map_objects(&g->scenario, &placements, &n_placements) != 0)
 		return -1;
 	for (i = 0; i < n_placements; i++) {
 		const ee_economy_object *object = ee_economy_get(&g->economy, placements[i].object_id);
 		int es_recurso, indice = -1;
-		float x, y;
+		float x, y, cantidad;
 
 		if (!object)
 			continue;
@@ -190,7 +200,9 @@ static int carga_fuentes(play_game *g)
 		if (placements[i].owner_raw == EE_SCN_OWNER_NEUTRAL && object->id != EE_FISH_ID)
 			continue;
 		es_recurso = object->resource_type >= EE_RESOURCE_FOOD &&
-			object->resource_type <= EE_RESOURCE_IRON && object->resource_amount > 0.0f;
+			object->resource_type <= EE_RESOURCE_IRON && object->resource_amount > 0.0f &&
+			placements[i].subtype_raw > 0;
+		cantidad = g->mision ? (float)placements[i].subtype_raw : object->resource_amount;
 		/* el objeto esta en el centro de su celda del rombo del juego */
 		ee_scn_world_to_cell(&g->terrain, (float)placements[i].x_raw + 0.5f,
 			(float)placements[i].y_raw + 0.5f, &x, &y);
@@ -200,12 +212,12 @@ static int carga_fuentes(play_game *g)
 		if (es_recurso) {
 			play_resource *grown;
 
-			if (g->n_resources == 100000)
+			if (g->n_resources == EE_PLAY_MAX_OBJECTS)
 				goto done;
 			if (g->n_resources == capacity) {
 				size_t next = capacity ? capacity * 2 : 64;
-				if (next > 100000)
-					next = 100000;
+				if (next > EE_PLAY_MAX_OBJECTS)
+					next = EE_PLAY_MAX_OBJECTS;
 				grown = (play_resource *)realloc(g->resources, next * sizeof *g->resources);
 				if (!grown)
 					goto done;
@@ -216,8 +228,8 @@ static int carga_fuentes(play_game *g)
 			g->resources[g->n_resources].resource_type = object->resource_type;
 			g->resources[g->n_resources].x = x;
 			g->resources[g->n_resources].y = y;
-			g->resources[g->n_resources].initial = object->resource_amount;
-			g->resources[g->n_resources].remaining = object->resource_amount;
+			g->resources[g->n_resources].initial = cantidad;
+			g->resources[g->n_resources].remaining = cantidad;
 			indice = (int)g->n_resources;
 			g->n_resources++;
 		}
@@ -319,7 +331,9 @@ int suelo_del_mapa(const void *datos, float x, float y)
 
 	if (ee_scn_type_id(ee_scn_type_at(t, x, y, &ok)) == EE_PLAY_TIPO_ESPACIO && ok)
 		return EE_SK_SUELO_ESPACIO;
-	return relieve(datos, x, y) < -EE_PLAY_ORILLA ? EE_SK_SUELO_AGUA : EE_SK_SUELO_TIERRA;
+	if (relieve(datos, x, y) < -EE_PLAY_ORILLA)
+		return EE_SK_SUELO_AGUA;
+	return ee_scn_type_at(t, x, y, &ok) & EE_SCN_CORTA ? EE_SK_SUELO_RISCO : EE_SK_SUELO_TIERRA;
 }
 
 int jugadores_del_mapa(const play_game *g)
@@ -359,33 +373,15 @@ uint32_t color_de_equipo(const play_game *g, int team)
 
 int mi_equipo;
 
-/* Prepara la partida propia: fuentes reales del escenario y, si `con_escenario`,
- * las unidades y edificios reales de cada jugador, que son los que trae el mapa con sus
- * alianzas; los equipos que el escenario no trae empiezan con la capital y los ciudadanos provisionales. */
-void prepara_escaramuza(play_game *g, int con_escenario)
+/* La partida vacia, con el terreno y las tablas del juego. */
+static void inicia_partida(play_game *g)
 {
-	size_t i, por_equipo[EE_SK_TEAMS] = { 0 };
-	const int *bando = g->bando;
-	int team, jugadores = g->jugadores;
-
 	g->resto_ms = 0;
-	if (!con_escenario || ee_escenario_reparte(&g->scenario, EE_SK_TEAMS, &g->reparto) != 0)
-		memset(&g->reparto, 0, sizeof g->reparto);
-	if (g->reparto.n) {
-		if (g->has_techtree && g->has_economy)
-			ee_escenario_epocas(&g->scenario, &g->techtree, &g->economy, &g->reparto);
-		jugadores = g->reparto.n;
-		if (!g->bandos_a_mano)
-			bando = NULL;
-	}
 	ee_sk_free(&g->skirmish);
 	ee_sk_init(&g->skirmish, g->has_economy ? &g->economy : NULL,
 		(float)g->terrain.width, (float)g->terrain.height, g->rate_scale);
 	if (g->limite_unidades > 0)
 		g->skirmish.unit_limit = g->limite_unidades;
-	g->skirmish.epoca_tope = g->epoca_final;
-	g->skirmish.maravillas_meta = g->maravillas;
-	g->skirmish.maravillas_minutos = g->maravillas_minutos;
 	g->skirmish.relieve = relieve;
 	g->skirmish.relieve_datos = &g->terrain;
 	ee_sk_set_ground(&g->skirmish, suelo_del_mapa, &g->terrain);
@@ -395,13 +391,80 @@ void prepara_escaramuza(play_game *g, int con_escenario)
 		(void)ee_sk_set_religion(&g->skirmish, &g->religion);
 	if (g->has_techtree)
 		ee_sk_set_techtree(&g->skirmish, &g->techtree);
+	if (g->assets_open)
+		(void)ee_variante_carga(&g->assets, EE_VARIANTE_NORMAL, &g->skirmish.variante);
+}
+
+/* Lo ultimo, con la partida ya puesta: la pantalla no recuerda nada de la anterior. */
+static void estrena_partida(play_game *g)
+{
+	niebla_prepara(g);
+	hud_olvida_minimapa();
+	g->recuadro = EE_PLAY_RECUADRO_NO;
+	g->clic_en = -1;
+	g->recurso_en = g->ajeno_en = -1;
+	g->parado_en = -1;
+	g->edificio_en = -1;
+	g->golpes = 0;
+	g->rutas_cortadas = 0;
+	g->ataque_ms = g->alarma_ms = g->maravilla_ms = 0;
+	translucidos_libera(); /* el desvanecido de la partida anterior */
+	religion_olvida(g);
+	poderes_olvida(g);
+}
+
+/* Lo que trae el escenario de una mision, tal cual, y su guion. */
+static void prepara_mision(play_game *g)
+{
+	ee_colores paleta;
+
+	inicia_partida(g);
+	if (campana_reparte(g) != 0 || campana_pon(g) != 0)
+		ee_warn("no se ha podido poner la mision como la trae el escenario");
+	ee_colores_propios(&g->colores);
+	if (g->assets_open)
+		(void)ee_colores_carga(&g->assets, &g->colores);
+	paleta = g->colores;
+	ee_escenario_colores(&g->reparto, &paleta, &g->colores);
+	if (ee_sk_mundo(&g->skirmish) >= 0)
+		g->colores.color[ee_sk_mundo(&g->skirmish)] = 0x9a9a92u;
+	modelos_colores(g);
+	niebla_elige(EE_SK_MAPA_POR_EXPLORAR);
+	estrena_partida(g);
+	campana_empieza(g);
+}
+
+/* Prepara la partida propia: fuentes reales del escenario y, si `con_escenario`,
+ * las unidades y edificios reales de cada jugador, que son los que trae el mapa con sus
+ * alianzas; los equipos que el escenario no trae empiezan con la capital y los ciudadanos provisionales. */
+void prepara_escaramuza(play_game *g, int con_escenario)
+{
+	size_t i, por_equipo[EE_SK_TEAMS] = { 0 };
+	const int *bando = g->bando;
+	int team, jugadores = g->jugadores;
+
+	if (g->campana) {
+		prepara_mision(g);
+		return;
+	}
+	if (!con_escenario || ee_escenario_reparte(&g->scenario, EE_SK_TEAMS, &g->reparto) != 0)
+		memset(&g->reparto, 0, sizeof g->reparto);
+	if (g->reparto.n) {
+		if (g->has_techtree && g->has_economy)
+			ee_escenario_epocas(&g->scenario, &g->techtree, &g->economy, &g->reparto);
+		jugadores = g->reparto.n;
+		if (!g->bandos_a_mano)
+			bando = NULL;
+	}
+	inicia_partida(g);
+	g->skirmish.epoca_tope = g->epoca_final;
+	g->skirmish.maravillas_meta = g->maravillas;
+	g->skirmish.maravillas_minutos = g->maravillas_minutos;
 	if (g->has_civs)
 		(void)ee_sk_set_civs(&g->skirmish, &g->civs);
 	for (team = 0; team < EE_SK_TEAMS; team++)
 		if (g->con_civ[team] && team < (jugadores > 2 ? jugadores : 2))
 			(void)ee_sk_set_civ(&g->skirmish, team, &g->civ_de[team]);
-	if (g->assets_open)
-		(void)ee_variante_carga(&g->assets, EE_VARIANTE_NORMAL, &g->skirmish.variante);
 	if (jugadores > 2 &&
 		ee_sk_set_players(&g->skirmish, jugadores, bando, g->giro) != 0)
 		ee_warn("no se admiten %d jugadores: se queda con dos", jugadores);
@@ -456,19 +519,7 @@ void prepara_escaramuza(play_game *g, int con_escenario)
 	g->skirmish.ia_parada = g->rival_inactivo;
 	g->skirmish.mejoras.modo = g->mejoras_modo;
 	g->skirmish.reglas_extra = g->reglas_extra;
-	niebla_prepara(g);
-	hud_olvida_minimapa();
-	g->recuadro = EE_PLAY_RECUADRO_NO;
-	g->clic_en = -1;
-	g->recurso_en = -1;
-	g->parado_en = -1;
-	g->edificio_en = -1;
-	g->golpes = 0;
-	g->rutas_cortadas = 0;
-	g->ataque_ms = g->alarma_ms = g->maravilla_ms = 0;
-	translucidos_libera(); /* el desvanecido de la partida anterior */
-	religion_olvida(g);
-	poderes_olvida(g);
+	estrena_partida(g);
 }
 
 static int carga_archivo(const char *path, void **data, size_t *size, char *error, size_t n_error)
@@ -576,6 +627,10 @@ void reinicia(play_game *g)
 
 static void camara(const play_game *g, ee_camera *cam)
 {
+	float dx, dy;
+
+	if (campana_camara(g, cam))
+		return;
 	cam->target[0] = g->center_x;
 	cam->target[1] = g->center_y;
 	cam->target[2] = 0.0f;
@@ -588,6 +643,11 @@ static void camara(const play_game *g, ee_camera *cam)
 	cam->fov_deg = EE_PLAY_FOV;
 	cam->near_plane = 0.1f;
 	cam->far_plane = g->distance * 4.0f;
+	nuclear_tiembla(g, &dx, &dy);
+	cam->target[0] += dx;
+	cam->eye[0] += dx;
+	cam->target[1] += dy;
+	cam->eye[1] += dy;
 }
 
 /* Donde empieza mirando la camara: la capital propia, la unidad propia mas cercana
@@ -614,7 +674,8 @@ static void centro_inicial(const play_game *g, float *x, float *y)
 		return;
 	}
 	for (i = 0; i < m->n_entities; i++)
-		if (m->entities[i].alive && m->entities[i].team == mi_equipo) {
+		if (m->entities[i].alive && m->entities[i].team == mi_equipo &&
+			!(m->entities[i].marcas & EE_SK_MARCA_FUERA)) {
 			sx += m->entities[i].x;
 			sy += m->entities[i].y;
 			n++;
@@ -627,7 +688,8 @@ static void centro_inicial(const play_game *g, float *x, float *y)
 		const ee_sk_entity *e = &m->entities[i];
 		float d = (e->x - sx) * (e->x - sx) + (e->y - sy) * (e->y - sy);
 
-		if (e->alive && e->team == mi_equipo && (elegida < 0 || d < mejor)) {
+		if (e->alive && e->team == mi_equipo && !(e->marcas & EE_SK_MARCA_FUERA) &&
+			(elegida < 0 || d < mejor)) {
 			elegida = (int)i;
 			mejor = d;
 		}
@@ -651,6 +713,8 @@ void zoom_camara(play_game *g, float factor)
 {
 	float d = g->distance * factor;
 
+	if (campana_cine(g))
+		return;
 	if (factor > 1.0f)
 		d = fminf(d, fmaxf(g->distance, EE_PLAY_DISTANCIA_MAX));
 	else
@@ -660,6 +724,8 @@ void zoom_camara(play_game *g, float factor)
 
 void desplaza_camara(play_game *g, float dx, float dy)
 {
+	if (campana_cine(g))
+		return;
 	g->center_x = fmaxf(0.0f, fminf(g->center_x + dx, (float)g->terrain.width));
 	g->center_y = fmaxf(0.0f, fminf(g->center_y + dy, (float)g->terrain.height));
 }
@@ -706,6 +772,25 @@ void bordes_camara(play_game *g, float dt, int w, int h)
 	desplaza_camara(g, paso * (float)dx, paso * (float)dy);
 }
 
+/* Con ventana, al ir a un borde el raton se sale casi siempre: si no se ha alejado, sigue
+ * contando como si estuviera en el. */
+void bordes_fuera(play_game *g, float dt, int mx, int my, int w, int h)
+{
+	int x = g->raton_x, y = g->raton_y, margen = h / 12;
+
+	if (g->raton_dentro || mx < -margen || my < -margen || mx >= w + margen || my >= h + margen) {
+		bordes_camara(g, dt, w, h);
+		return;
+	}
+	g->raton_x = mx < 0 ? 0 : mx >= w ? w - 1 : mx;
+	g->raton_y = my < 0 ? 0 : my >= h ? h - 1 : my;
+	g->raton_dentro = 1;
+	bordes_camara(g, dt, w, h);
+	g->raton_dentro = 0;
+	g->raton_x = x;
+	g->raton_y = y;
+}
+
 int carga_partida(play_game *g, ee_scn *escenario, const char *nombre, char *error, size_t n_error)
 {
 	g->scenario = *escenario;
@@ -747,6 +832,7 @@ int carga_partida(play_game *g, ee_scn *escenario, const char *nombre, char *err
 				"no se pudieron cargar las fuentes de recursos del escenario");
 			return -1;
 		}
+		zonas_prepara(g);
 		prepara_miniaturas(g);
 		if (g->use_models && prepara_modelos(g) != 0) {
 			ee_warn("no se pudieron cargar los modelos del mapa; se usaran marcadores");
@@ -769,6 +855,8 @@ int carga_partida(play_game *g, ee_scn *escenario, const char *nombre, char *err
 				"--escaramuza requiere --assets para usar epocas y tasas reales");
 			return -1;
 		}
+		if (g->mision && campana_abre(g, g->mision_archivo, error, n_error) != 0)
+			return -1;
 		prepara_escaramuza(g, 1);
 	}
 	camara_inicial(g);
@@ -778,6 +866,7 @@ int carga_partida(play_game *g, ee_scn *escenario, const char *nombre, char *err
 
 void cierra_partida(play_game *g)
 {
+	campana_cierra(g);
 	ee_cem_free(&g->ground);
 	libera_modelos(g);
 	libera_miniaturas(g);
@@ -792,6 +881,7 @@ void cierra_partida(play_game *g)
 		ee_ssa_close(&g->also);
 	ee_scn_free(&g->scenario);
 	free(g->resources);
+	zonas_libera(g);
 	free(g->objects);
 	free(g->objeto_dibujado);
 	free(g->entidad_dibujada);
@@ -814,7 +904,7 @@ void vista_de_camara(const ee_camera *cam, play_view *v, int w, int h)
 	v->focal_px = 0.5f * (float)h / tanf(EE_PLAY_FOV * EE_PLAY_PI / 360.0f);
 }
 
-static void prepara_vista(const play_game *g, play_view *v, int w, int h)
+void prepara_vista(const play_game *g, play_view *v, int w, int h)
 {
 	ee_camera cam;
 
@@ -1241,7 +1331,8 @@ static void pinta_recursos(play_game *g, ee_framebuffer *fb, const play_view *v)
 
 	if (!g->has_economy)
 		return;
-	for (i = 0; i < g->n_objects; i++) {
+	zonas_marca(g, v, NULL, 0.1f);
+	for (i = zonas_sigue(g, 0); i < g->n_objects; i = zonas_sigue(g, i + 1)) {
 		const play_object *o = &g->objects[i];
 		const play_resource *r;
 		unsigned char cr, cg, cb;
@@ -1771,6 +1862,7 @@ int accion_casilla(play_game *g, int casilla, char *aviso, size_t n_aviso)
 	g->aviso_error = 0;
 	if (casilla == EE_PLAY_CASILLA_INVESTIGA) {
 		g->modo_investigacion = !g->modo_investigacion;
+		g->modo_ejercito = 0;
 		g->investigacion_pagina = 0;
 		aviso[0] = '\0'; /* el panel ya se ve */
 		return 0;
@@ -1878,6 +1970,9 @@ static void motivo_obra(const play_game *g, uint32_t id, int estado, int estorbo
 		break;
 	case EE_SK_OBRA_SOBRE_ESPACIO:
 		snprintf(buf, n, "En el espacio no hay d\xf3nde construir");
+		break;
+	case EE_SK_OBRA_SOBRE_RISCO:
+		snprintf(buf, n, "En un risco no se puede construir");
 		break;
 	case EE_SK_OBRA_EN_CUESTA:
 		snprintf(buf, n, "La pista necesita terreno llano");
@@ -2156,6 +2251,7 @@ static int edificio_bajo_el_raton(const play_game *g, int mx, int my, int w, int
 			float a, b;
 
 			if (!e->alive || !e->building || e->muro || !es_de(m, e, team) ||
+				(m->guion && ee_sk_es_marcador(e->type_id)) ||
 				fabsf(e->x - x) > 12.0f || fabsf(e->y - y) > 12.0f ||
 				(team != mi_equipo && !ee_sk_can_see(m, mi_equipo, e)))
 				continue;
@@ -2185,7 +2281,9 @@ static int entidad_cercana_de(const play_game *g, int mx, int my, int w, int h, 
 		const ee_sk_entity *e = &g->skirmish.entities[i];
 		int sx, sy, dx, dy, d2, radio;
 
-		if (!e->alive || !es_de(&g->skirmish, e, team) || ee_sk_hidden(&g->skirmish, e) || (team != mi_equipo &&
+		if (!e->alive || !es_de(&g->skirmish, e, team) ||
+			(g->skirmish.guion && ee_sk_es_marcador(e->type_id)) ||
+			ee_sk_hidden(&g->skirmish, e) || (team != mi_equipo &&
 			!ee_sk_can_see(&g->skirmish, mi_equipo, e)) ||
 			(transportes && !ee_sk_transport_slots(&g->skirmish, e)))
 			continue;
@@ -2257,19 +2355,39 @@ int recurso_bajo_raton(const play_game *g, int w, int h)
 	return recurso_cercano(g, g->raton_x, g->raton_y, w, h);
 }
 
+static int algo_propio_elegido(const ee_sk_match *m)
+{
+	size_t i;
+
+	for (i = 0; i < m->n_entities; i++)
+		if (m->entities[i].alive && m->entities[i].team == mi_equipo && m->entities[i].selected)
+			return 1;
+	return 0;
+}
+
 /* Fuente elegida con un clic, o -1: se olvida al agotarse o al elegir algo propio. */
 int recurso_elegido(const play_game *g)
 {
 	const ee_sk_match *m = &g->skirmish;
-	size_t i;
 
 	if (!g->escaramuza || g->recurso_en < 0 || (size_t)g->recurso_en >= m->n_sources ||
-		recurso_agotado(g, g->recurso_en))
+		recurso_agotado(g, g->recurso_en) || algo_propio_elegido(m))
 		return -1;
-	for (i = 0; i < m->n_entities; i++)
-		if (m->entities[i].alive && m->entities[i].team == mi_equipo && m->entities[i].selected)
-			return -1;
 	return g->recurso_en;
+}
+
+/* Unidad o edificio de otro jugador elegido con un clic, o -1: se olvida al caer, al dejar de
+ * verse, al cambiar de tipo o de bando a este y al elegir algo propio. */
+int ajeno_elegido(const play_game *g)
+{
+	const ee_sk_match *m = &g->skirmish;
+	const ee_sk_entity *e;
+
+	if (!g->escaramuza || g->ajeno_en < 0 || (size_t)g->ajeno_en >= m->n_entities)
+		return -1;
+	e = &m->entities[g->ajeno_en];
+	return e->alive && e->team != mi_equipo && e->type_id == g->ajeno_tipo && !ee_sk_hidden(m, e) &&
+		ee_sk_can_see(m, mi_equipo, e) && !algo_propio_elegido(m) ? g->ajeno_en : -1;
 }
 
 /* Area en la que las casas de la capital suman moral: al elegir donde va una casa
@@ -2356,7 +2474,7 @@ static void pinta_puntos_moral(const play_game *g, ee_framebuffer *fb, const ee_
 static void pinta_entidades_marcadores(play_game *g, ee_framebuffer *fb, const play_view *v)
 {
 	int encima = entidad_bajo_raton(g, fb->width, fb->height), n_sel = 0;
-	int fuente = recurso_elegido(g);
+	int fuente = recurso_elegido(g), ajeno = ajeno_elegido(g);
 	size_t i;
 
 	if (fuente >= 0)
@@ -2375,9 +2493,9 @@ static void pinta_entidades_marcadores(play_game *g, ee_framebuffer *fb, const p
 		uint32_t equipo = color_de_equipo(g, e->team);
 		play_model *pm;
 		float radio, alto, radio_px, z, poder;
-		int x, y, w, senalada = (int)i == encima;
+		int x, y, w, senalada = (int)i == encima || (int)i == ajeno;
 
-		if (!e->alive || ee_sk_hidden(&g->skirmish, e))
+		if (!e->alive || !escena_se_dibuja(&g->skirmish, e))
 			continue;
 		proyecta_entidad(g, e, fb->width, fb->height, &x, &y);
 		if (x < -400 || y < -400 || x > fb->width + 400 || y > fb->height + 400)
@@ -2418,7 +2536,8 @@ static void pinta_entidades_marcadores(play_game *g, ee_framebuffer *fb, const p
 		if (e->selected)
 			aro_terreno(g, fb, e->x, e->y, radio, 7, 112, HUD_ACENTO, 255);
 		else if (senalada)
-			aro_terreno(g, fb, e->x, e->y, radio, 7, 80, equipo, 200);
+			aro_terreno(g, fb, e->x, e->y, radio, 7, (int)i == ajeno ? 112 : 80, equipo,
+				(int)i == ajeno ? 255 : 200);
 		if (e->selected || senalada)
 			pinta_puntos_moral(g, fb, e, ee_sk_morale(&g->skirmish, (int)i), radio);
 		/* en un grupo, la barra solo dice algo de quien esta herido */
@@ -2641,11 +2760,19 @@ void render_escaramuza(play_game *g, ee_framebuffer *fb)
 	ee_sk_view_begin(&g->skirmish, mi_equipo); /* desde aqui solo existe lo que sabe el jugador */
 	banco_marca("efectos");
 	pinta_escena(g, fb, &v);
+	nuclear_pinta_destello(g, fb);
+	if (campana_cine(g)) { /* sin marcas ni paneles */
+		niebla_pinta(g, fb, &v);
+		campana_pinta(g, fb);
+		ee_sk_view_end(&g->skirmish);
+		return;
+	}
 	pinta_recursos(g, fb, &v);
 	banco_marca("marcadores");
 	niebla_pinta(g, fb, &v);
 	banco_marca("niebla");
 	poderes_pinta_zonas(g, fb);
+	religion_pinta_ausentes(g, fb);
 	pinta_entidades_marcadores(g, fb, &v);
 	pinta_reuniones(g, fb);
 	misil_pinta(g, fb);
@@ -2654,6 +2781,7 @@ void render_escaramuza(play_game *g, ee_framebuffer *fb)
 	banco_marca("marcadores");
 	hud_escaramuza(g, fb);
 	poderes_pinta(g, fb);
+	campana_pinta(g, fb);
 	banco_marca("panel");
 	ee_sk_view_end(&g->skirmish);
 }
@@ -2739,6 +2867,9 @@ static int captura_escaramuza(play_game *g, const char *path, unsigned long paso
 			ee_sk_update(&g->skirmish, 0.1f);
 		efectos_avanza(g);
 		sonido_avanza(g);
+		if (g->estallido_captura && i + (unsigned long)g->estallido_captura == pasos)
+			nuclear_estalla(g, g->skirmish.time, g->center_x, g->center_y, 3.5f * EE_SK_CELDA_JUEGO, 7u);
+		campana_avanza(g, 0.1f); /* sin ella no se levanta el fundido del comienzo */
 	}
 	if (g->seleccion_captura >= 0) {
 		/* para las capturas: deja seleccionada la entidad pedida del equipo 0 y,
@@ -2774,7 +2905,9 @@ static int captura_escaramuza(play_game *g, const char *path, unsigned long paso
 			(void)pulsa_tecla(g, EE_PLAY_CON_CTRL + (unsigned char)g->teclas_captura[++i]);
 		else
 			(void)pulsa_tecla(g, c >= 'A' && c <= 'Z' ? c - 'A' + 'a' :
-				c == '|' ? EE_PLAY_TECLA_TAB : c == ':' ? '.' : c);
+				c == '|' ? EE_PLAY_TECLA_TAB : c == ':' ? '.' : c == '%' ? EE_PLAY_TECLA_F4 :
+				c == '&' ? EE_PLAY_TECLA_F1 : c == '~' ? EE_PLAY_TECLA_ESC :
+				c == '!' ? EE_PLAY_TECLA_INTRO : c);
 	}
 	if (g->arrastra_captura) { /* de --raton a --arrastra, sin soltar */
 		raton_pulsa(g, EE_PLAY_BOTON_IZQUIERDO, g->raton_x, g->raton_y, g->width, g->height, 0);
@@ -2786,6 +2919,8 @@ static int captura_escaramuza(play_game *g, const char *path, unsigned long paso
 		pinta_fotograma(g, &fb);
 	if (gpu_dibuja())
 		gpu_copia(&fb);
+	if (g->raton_dentro && !g->banco)
+		puntero_pinta(g, &fb, puntero_que_toca(g, fb.width, fb.height), g->raton_x, g->raton_y);
 	printf("modelos en el fotograma: %lu (%lu triangulos); graficos con modelo %u, "
 		"sin modelo %u; instancias del mapa %lu\n",
 		g->n_model_draws, g->n_model_tris, g->n_models_ready, g->n_models_missing,
@@ -2807,9 +2942,12 @@ int selecciona_escaramuza(play_game *g, int mx, int my, int w, int h, int aditiv
 			g->skirmish.entities[i].selected = 0;
 	if (mejor >= 0)
 		g->skirmish.entities[mejor].selected = 1;
-	/* sin nadie debajo, la fuente del mapa: el panel dice lo que le queda */
-	g->recurso_en = mejor < 0 && !aditivo &&
-		entidad_cercana(g, mx, my, w, h, EQUIPO_AJENOS) < 0 ? recurso_cercano(g, mx, my, w, h) : -1;
+	/* sin nada propio debajo, lo de otro jugador o la fuente del mapa: el panel dice de quien
+	 * es y como esta, o lo que le queda */
+	g->ajeno_en = mejor < 0 && !aditivo ? entidad_cercana(g, mx, my, w, h, EQUIPO_AJENOS) : -1;
+	if (g->ajeno_en >= 0)
+		g->ajeno_tipo = g->skirmish.entities[g->ajeno_en].type_id;
+	g->recurso_en = mejor < 0 && !aditivo && g->ajeno_en < 0 ? recurso_cercano(g, mx, my, w, h) : -1;
 	return mejor;
 }
 
@@ -3128,6 +3266,123 @@ void ordena_escaramuza(play_game *g, int mx, int my, int w, int h)
 	ordena_marcha(g, sel, n, x, y, EE_SK_MODO_DERECHO);
 }
 
+/* Lo mismo que ordena_escaramuza con unidades elegidas, sin mandarlo. */
+static int puntero_de_orden(play_game *g, const int *sel, size_t n, int mx, int my, int w, int h)
+{
+	ee_sk_match *m = &g->skirmish;
+	const ee_economy_object *que;
+	int enemigo, cual = PUNTERO_NORMAL, obrero = -1, recoge = -1, avion = 0, tierra = 0, barcos = 0;
+	int mio, barco, fuente;
+	size_t i;
+
+	ee_sk_view_begin(m, mi_equipo);
+	enemigo = entidad_cercana(g, mx, my, w, h, EQUIPO_ENEMIGOS);
+	if (enemigo >= 0) {
+		int recuerdo = ee_sk_view_memory(m, enemigo) >= 0;
+
+		cual = PUNTERO_NO;
+		for (i = 0; i < n && cual != PUNTERO_ATACA; i++) {
+			const ee_sk_entity *e = &m->entities[sel[i]];
+
+			if (ee_sk_is_priest(m, e->type_id)) {
+				if (!recuerdo && ee_sk_convert_state(m, sel[i], enemigo) == EE_CONV_SE_PUEDE)
+					cual = PUNTERO_CONVIERTE;
+			} else if (ee_sk_can_hit(m, e, &m->entities[enemigo])) {
+				cual = PUNTERO_ATACA;
+			}
+		}
+	}
+	ee_sk_view_end(m);
+	if (enemigo >= 0)
+		return cual;
+	for (i = 0; i < n; i++) {
+		const ee_sk_entity *e = &m->entities[sel[i]];
+
+		if (ee_sk_is_builder(m, e))
+			obrero = recoge = sel[i];
+		else if (ee_economy_fishes(e->type_id))
+			recoge = sel[i];
+		avion |= e->aire == EE_AIR_PLANE;
+		tierra |= !e->aire && !ee_sk_is_vessel(m, e);
+		barcos |= ee_sk_is_merchant(e);
+	}
+	mio = entidad_cercana(g, mx, my, w, h, mi_equipo);
+	if (mio >= 0) {
+		const ee_sk_entity *o = &m->entities[mio];
+
+		if (obrero >= 0 && ((o->building && o->under_construction) || ee_sk_can_repair(m, mi_equipo, mio)))
+			return PUNTERO_CONSTRUYE;
+		if (avion && !o->under_construction && (o->type_id == EE_SK_AIRPORT_ID || ee_sk_is_carrier(o)))
+			return PUNTERO_ENTRA;
+	}
+	barco = entidad_cercana_de(g, mx, my, w, h, mi_equipo, 1);
+	for (i = 0; i < 2; i++, barco = mio)
+		if (tierra && barco >= 0 && ee_sk_transport_slots(m, &m->entities[barco]) &&
+			!m->entities[barco].under_construction)
+			return ee_sk_transport_slots(m, &m->entities[barco]) > m->entities[barco].dentro ?
+				PUNTERO_ENTRA : PUNTERO_NO;
+	if (barcos && mio >= 0 && m->entities[mio].type_id == EE_SK_DOCK_ID)
+		return PUNTERO_ENTRA;
+	if (recoge < 0 || !g->has_economy)
+		return PUNTERO_NORMAL;
+	fuente = mio >= 0 && m->entities[mio].type_id == EE_SK_FARM_ID ? m->entities[mio].source : -1;
+	if (fuente < 0)
+		fuente = recurso_cercano(g, mx, my, w, h);
+	if (fuente < 0 || (size_t)fuente >= m->n_sources)
+		return PUNTERO_NORMAL;
+	que = ee_economy_get(&g->economy, m->sources[fuente].object_id);
+	for (i = 0; i < n; i++)
+		if (ee_economy_can_gather(ee_economy_get(&g->economy, m->entities[sel[i]].type_id), que,
+			m->epoch[mi_equipo]))
+			return PUNTERO_RECOGE;
+	return PUNTERO_NO;
+}
+
+int puntero_que_toca(play_game *g, int w, int h)
+{
+	ee_sk_match *m = &g->skirmish;
+	int sel[EE_SK_MAX_ENTITIES], mx = g->raton_x, my = g->raton_y, modo = g->modo_marcha, cual;
+	float x, y;
+	size_t n, i;
+
+	if (!g->raton_dentro || resultado_local(g) || campana_cine(g) || campana_parada(g) ||
+		g->arrastra_minimapa || g->recuadro == EE_PLAY_RECUADRO_ABIERTO)
+		return PUNTERO_NORMAL;
+	/* sobre los paneles no hay mas orden que la que se da en el minimapa */
+	if (hud_bloquea_raton(g, mx, my, w, h) && !(modo && hud_punto_minimapa(g, mx, my, w, h, &x, &y)))
+		return PUNTERO_NORMAL;
+	n = unidades_elegidas(g, sel);
+	if (modo) {
+		if (religion_modo(modo))
+			return PUNTERO_CALAMIDAD;
+		if (hangar_modo(modo) || modo == EE_PLAY_MODO_REUNION)
+			return PUNTERO_REUNION;
+		if (modo == EE_SK_MODO_ESCOLTA) {
+			cual = entidad_cercana(g, mx, my, w, h, mi_equipo);
+			if (!ee_sk_can_escort(m, mi_equipo, cual))
+				cual = entidad_cercana(g, mx, my, w, h, EQUIPO_AJENOS);
+			return ee_sk_can_escort(m, mi_equipo, cual) ? PUNTERO_ENTRA : PUNTERO_NO;
+		}
+		return modo == EE_SK_MODO_PATRULLA ? PUNTERO_PATRULLA : PUNTERO_ATACA_SUELO;
+	}
+	if (g->modo_poblar) {
+		cual = entidad_cercana(g, mx, my, w, h, mi_equipo);
+		return cual >= 0 && ee_sk_populate_room(m, cual) > 0 ? PUNTERO_ENTRA : PUNTERO_NO;
+	}
+	if (g->modo_construccion)
+		return PUNTERO_CONSTRUYE;
+	if (n)
+		return puntero_de_orden(g, sel, n, mx, my, w, h);
+	/* con un edificio que entrena, el clic en un recurso manda alli a los que salgan */
+	for (i = 0; i < m->n_entities; i++)
+		if (m->entities[i].alive && m->entities[i].team == mi_equipo && m->entities[i].selected &&
+			ee_sk_produces(&m->entities[i]))
+			return g->has_economy && entidad_cercana(g, mx, my, w, h, EQUIPO_AJENOS) < 0 &&
+				entidad_cercana(g, mx, my, w, h, mi_equipo) < 0 &&
+				recurso_cercano(g, mx, my, w, h) >= 0 ? PUNTERO_REUNION : PUNTERO_NORMAL;
+	return PUNTERO_NORMAL;
+}
+
 static void avisa(play_game *g, const char *texto)
 {
 	snprintf(g->aviso, sizeof g->aviso, "%s", texto);
@@ -3264,9 +3519,13 @@ void raton_pulsa(play_game *g, int boton, int mx, int my, int w, int h, int adit
 	g->raton_x = mx;
 	g->raton_y = my;
 	g->raton_dentro = 1;
+	if (campana_raton(g, boton, mx, my, w, h))
+		return;
 	if (boton == EE_PLAY_BOTON_IZQUIERDO)
 		g->raton_pulsado = 1;
 	g->recuadro = EE_PLAY_RECUADRO_NO;
+	if (ejercito_pulsa(g, boton, mx, my, w, h, aditivo))
+		return;
 	if (g->modo_investigacion && pulsa_investigacion(g, boton, mx, my, w, h))
 		return;
 	if (hud_punto_investigacion(g, mx, my, w, h, &tech_id, &cerrar)) {
@@ -3455,7 +3714,7 @@ void raton_suelta(play_game *g, int boton, int mx, int my, int w, int h)
 	if (g->recuadro == EE_PLAY_RECUADRO_ABIERTO && !g->modo_construccion && !g->modo_poblar) {
 		(void)selecciona_recuadro(g, g->recuadro_x, g->recuadro_y, mx, my, w, h,
 			g->recuadro_suma);
-		g->clic_en = g->recurso_en = -1;
+		g->clic_en = g->recurso_en = g->ajeno_en = -1;
 	}
 	g->recuadro = EE_PLAY_RECUADRO_NO;
 	g->traza_muro = 0;
@@ -3654,12 +3913,16 @@ int pulsa_tecla(play_game *g, int tecla)
 	int casilla = -1;
 	size_t i;
 
+	if (campana_tecla(g, tecla))
+		return 0;
 	if (tecla >= EE_PLAY_CON_CTRL) {
 		tecla -= EE_PLAY_CON_CTRL;
 		if (tecla >= '0' && tecla <= '9')
 			guarda_grupo(g, tecla - '0');
 		return 0;
 	}
+	if (ejercito_tecla(g, tecla))
+		return 0;
 	/* con el panel de investigacion abierto, las cifras, RePag/AvPag y Esc son
 	 * suyas y no llegan a las ordenes de unidad */
 	if (g->modo_investigacion) {
@@ -3762,6 +4025,7 @@ int pulsa_tecla(play_game *g, int tecla)
 		g->modo_marcha = 0;
 		g->traza_muro = 0;
 		g->modo_investigacion = 0;
+		ejercito_cierra(g);
 		avisa(g, "Partida reiniciada");
 		return 0;
 	case 'a':
@@ -3848,6 +4112,8 @@ void rueda_camara(play_game *g, int acerca)
 {
 	int cual;
 
+	if (campana_rueda(g, acerca) || ejercito_rueda(g, acerca))
+		return;
 	/* sobre el panel de investigacion, pasa sus paginas */
 	if (g->raton_dentro && hud_pieza_investigacion(g, g->raton_x, g->raton_y, g->width, g->height,
 		&cual) != INV_NADA) {
@@ -3989,13 +4255,17 @@ void avanza_escaramuza(play_game *g, float dt)
 	int ms = (int)(dt * 1000.0f + 0.5f), avanzaba = m->avance[mi_equipo].en_curso;
 	unsigned epoca = m->epoch[mi_equipo];
 
-	sonido_entrada(g);
 	g->reloj_ms += (unsigned)ms;
+	if (campana_parada(g)) /* se leen los objetivos */
+		return;
+	sonido_entrada(g);
+	campana_entrada(g);
 	g->recurso_en = recurso_elegido(g);
+	g->ajeno_en = ajeno_elegido(g);
 	g->aviso_ms -= ms;
 	if (g->aviso_ms < 0)
 		g->aviso_ms = 0;
-	g->resto_ms += ms;
+	g->resto_ms += campana_cine(g) ? (int)((float)ms * campana_ritmo(g) + 0.5f) : ms;
 	if (g->red) /* al ritmo de los demas */
 		g->resto_ms += ms * (ee_red_ritmo(g->red) - 100) / 100;
 	while (g->resto_ms >= EE_PLAY_PASO_MS) {
@@ -4016,6 +4286,7 @@ void avanza_escaramuza(play_game *g, float dt)
 		efectos_avanza(g);
 		sonido_avanza(g);
 	}
+	campana_avanza(g, dt);
 	vigila_ataques(g, ms);
 	(void)misil_vigila(g);
 	(void)religion_vigila(g);
@@ -4206,6 +4477,8 @@ static int tecla_de_sdl(SDL_Keycode sym)
 	case SDLK_HOME: return EE_PLAY_TECLA_INICIO;
 	case SDLK_END: return EE_PLAY_TECLA_FIN;
 	case SDLK_KP_ENTER: return EE_PLAY_TECLA_INTRO;
+	case SDLK_F1: return EE_PLAY_TECLA_F1;
+	case SDLK_F4: return EE_PLAY_TECLA_F4;
 	case SDLK_F5: return EE_PLAY_TECLA_F5;
 	case SDLK_F6: return EE_PLAY_TECLA_F6;
 	case SDLK_F7: return EE_PLAY_TECLA_F7;
@@ -4506,7 +4779,7 @@ static int ventana_escaramuza(play_game *g, play_menu *menu)
 	const char *forzado = getenv("EE_SOLAPA"); /* 0 nunca, 1 siempre */
 	double ms_presenta = 0.0, media = 0.0; /* de lo que cuesta un fotograma entero */
 	int solapa = 0, solapados = 0;
-	Uint32 last, title_tick, primero, minimo, dura;
+	Uint32 last, title_tick, primero, minimo, dura, visto = 0;
 	int running = 1, w = g->width, h = g->height, resized = 1, frames = 0, apartada = 0;
 	int modo = PANTALLA_VENTANA;
 	float reduce = 1.0f;
@@ -4621,6 +4894,9 @@ static int ventana_escaramuza(play_game *g, play_menu *menu)
 						pantalla_pide(modo == PANTALLA_VENTANA ? PANTALLA_COMPLETA : PANTALLA_VENTANA);
 					continue;
 				}
+				/* mantenida, empezaria una partida y abriria la charla */
+				if (tecla == EE_PLAY_TECLA_INTRO && e.key.repeat)
+					continue;
 				if (e.key.keysym.sym == SDLK_F8 && !e.key.repeat)
 					sonido_silencia(g);
 				/* solo las cifras se distinguen con Ctrl */
@@ -4709,8 +4985,32 @@ static int ventana_escaramuza(play_game *g, play_menu *menu)
 		}
 		g->tecla_ficha = (SDL_GetModState() & KMOD_ALT) != 0 || tactil_ficha();
 		if ((!menu || menu->pantalla == MENU_JUEGO) && !tactil_hay() &&
-			(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS))
-			bordes_camara(g, dt, w, h);
+			(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)) {
+			const char *sistema = SDL_GetCurrentVideoDriver();
+			int vx, vy, mx, my;
+
+			/* con un boton pulsado puede estar moviendo la ventana; y en Wayland no se sabe
+			 * donde esta el raton si no esta dentro */
+			if (!g->raton_dentro && sistema && strcmp(sistema, "wayland") != 0 && !SDL_GetGlobalMouseState(&mx, &my)) {
+				SDL_GetWindowPosition(win, &vx, &vy);
+				bordes_fuera(g, dt, (int)floor((mx - vx) / reduce), (int)floor((my - vy) / reduce),
+					w, h);
+			} else {
+				bordes_camara(g, dt, w, h);
+			}
+		}
+		if (!tactil_hay() && now - visto >= 40) { /* mirar lo que hay debajo no es gratis */
+			const char *rutas[2 + MENU_JUEGOS];
+			int k, cuantas = 0;
+
+			rutas[cuantas++] = g->assets_path;
+			rutas[cuantas++] = g->also_path;
+			for (k = 0; menu && k < menu->n_juegos; k++)
+				rutas[cuantas++] = menu->juegos[k].datos;
+			puntero_pon(menu && menu->pantalla != MENU_JUEGO ? PUNTERO_NORMAL :
+				puntero_que_toca(g, w, h), p.ventana_h, rutas, cuantas);
+			visto = now;
+		}
 		p.dt = dt;
 		media += (p.ms + ms_presenta - media) * 0.2;
 		/* con la GPU no hace falta, y OpenGL es solo de este hilo */
@@ -4739,6 +5039,7 @@ static int ventana_escaramuza(play_game *g, play_menu *menu)
 			SDL_Delay(dura - now);
 	}
 	pintor_cierra(&p);
+	puntero_cierra();
 	if (g->shot && gpu_dibuja()) { /* en `fb` solo esta lo de encima: se repite y se lee */
 		p.dt = 0.0f;
 		hace_fotograma(&p);
@@ -4938,7 +5239,8 @@ static int arranca_menu(play_game *g, const char *ruta, const char *pantalla,
 	if (partidas || (!check && !g->capture))
 		partidas_abre(&menu, partidas);
 	if (check) {
-		if (partidas ? comprueba_partidas(&menu) != 0 || comprueba_civs(&menu) != 0 : comprueba_lista_menu(&menu) != 0)
+		if (partidas ? comprueba_partidas(&menu) != 0 || comprueba_civs(&menu) != 0 ||
+			comprueba_misiones(&menu) != 0 : comprueba_lista_menu(&menu) != 0)
 			ee_fatal("fallo la autocomprobacion del menu");
 	} else {
 		if (pantalla && menu_salta_a(&menu, pantalla, g->capture_steps) != 0)
@@ -4979,7 +5281,9 @@ int main(int argc, char **argv)
 	char error[512];
 	int check = 0, i = 1, rc = 0, epoch_set = 0;
 	red_linea red;
+	ee_campana campana;
 
+	memset(&campana, 0, sizeof campana);
 	memset(&red, 0, sizeof red);
 	red.prueba.personas = 2;
 	red.prueba.minutos = 3.0f;
@@ -4993,6 +5297,7 @@ int main(int argc, char **argv)
 	game.width = ANCHO_VENTANA;
 	game.height = ALTO_VENTANA;
 	game.con_sombras = game.con_suavizado = 1;
+	game.dificultad = 1;
 	if (argc == 3 && !strcmp(argv[1], "--economy-check")) {
 		ee_economy_db economy;
 		memset(&economy, 0, sizeof economy);
@@ -5058,6 +5363,24 @@ int main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "--escaramuza")) {
 			game.escaramuza = 1;
 			i++;
+		} else if (!strcmp(argv[i], "--mision") && i + 1 < argc) {
+			char *end;
+			long n = strtol(argv[i + 1], &end, 10);
+
+			if (*end || n < 1 || n > 1000)
+				ee_fatal("mision no valida: %s (desde 1)", argv[i + 1]);
+			game.escaramuza = 1;
+			game.mision = (int)n;
+			i += 2;
+		} else if (!strcmp(argv[i], "--dificultad") && i + 1 < argc) {
+			static const char *const modos[3] = { "facil", "media", "dificil" };
+
+			for (game.dificultad = 0; game.dificultad < 3 &&
+				strcmp(argv[i + 1], modos[game.dificultad]) != 0; game.dificultad++)
+				;
+			if (game.dificultad == 3)
+				ee_fatal("dificultad no valida: %s (facil, media o dificil)", argv[i + 1]);
+			i += 2;
 		} else if (!strcmp(argv[i], "--escala-unidad") && i + 1 < argc) {
 			char *end;
 			float k = strtof(argv[i + 1], &end);
@@ -5089,6 +5412,13 @@ int main(int argc, char **argv)
 			if (*end || pasos < 0 || pasos > 100000000L)
 				ee_fatal("numero de pasos no valido: %s", argv[i + 1]);
 			game.capture_steps = (unsigned long)pasos;
+			i += 2;
+		} else if (!strcmp(argv[i], "--estallido") && i + 1 < argc) {
+			char *end;
+			long n = strtol(argv[i + 1], &end, 10);
+			if (*end || n < 1 || n > 10000L)
+				ee_fatal("estallido no valido: %s (1..10000 decimas)", argv[i + 1]);
+			game.estallido_captura = (int)n;
 			i += 2;
 		} else if (!strcmp(argv[i], "--seleccion") && i + 1 < argc) {
 			char *end;
@@ -5331,6 +5661,12 @@ int main(int argc, char **argv)
 	}
 	if (game.also_path && game.suelo.plano && !game.use_models)
 		ee_fatal("--also requiere el terreno con texturas o modelos del mapa");
+	if (game.mision) { /* `a` es una campana, y se juega esa mision de su lista */
+		if (b || ee_campana_abre(a, &campana) != 0 || game.mision > campana.n_misiones)
+			ee_fatal("--mision: '%s' no es una campana con %d misiones", a, game.mision);
+		b = campana.misiones[game.mision - 1].ruta;
+		game.mision_archivo = a;
+	}
 	if (lee_escenario(a, b, &escenario, error, sizeof error) != 0)
 		ee_fatal("%s", error);
 	if (epoch_set && !game.assets_path)
@@ -5454,5 +5790,6 @@ int main(int argc, char **argv)
 #endif
 	}
 	cierra_partida(&game);
+	ee_campana_libera(&campana);
 	return rc;
 }

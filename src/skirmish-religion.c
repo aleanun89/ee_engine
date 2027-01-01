@@ -3,6 +3,7 @@
  * los profetas y las zonas de los templos y las universidades. Las reglas estan en
  * src/conversion.c, src/calamidades.c y src/zonas.c; ver ee/skirmish.h. */
 #include "ia-interno.h"
+#include "skirmish-guion-interno.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -103,6 +104,13 @@ int ee_sk_is_priest(const ee_sk_match *m, uint32_t type_id)
 
 	return o && o->convierte > 0.0f && ((o->rasgos & (EE_RASGO_RELIGIOSO | EE_RASGO_ASIMILA)) ||
 		convierte_por_poder(m, type_id));
+}
+
+int es_robot(const ee_sk_match *m, uint32_t type_id)
+{
+	const ee_religion_objeto *o = rasgos_de(m, type_id);
+
+	return o && (o->rasgos & EE_RASGO_ROBOT) != 0;
 }
 
 int ee_sk_is_prophet(const ee_sk_match *m, uint32_t type_id)
@@ -441,7 +449,7 @@ static int suelo_en(const void *datos, float x, float y)
 	const ee_sk_match *m = (const ee_sk_match *)datos;
 	int suelo = m->suelo ? m->suelo(m->suelo_datos, x, y) : EE_SK_SUELO_TIERRA;
 
-	return suelo == EE_SK_SUELO_AGUA ? EE_CAL_AGUA : suelo == EE_SK_SUELO_TIERRA ? EE_CAL_TIERRA : 0;
+	return suelo == EE_SK_SUELO_AGUA ? EE_CAL_AGUA : suelo == EE_SK_SUELO_ESPACIO ? 0 : EE_CAL_TIERRA;
 }
 
 int ee_sk_calamity_aims(const ee_sk_match *m, int tipo)
@@ -714,7 +722,8 @@ void religion_paso(ee_sk_match *m, float dt)
 			ee_sk_eliminado(m, e->team))
 			continue;
 		mejora_religiosa(m, e->team, e->type_id, &mejora);
-		e->poder = ee_religion_recarga(rasgos_de(m, e->type_id), &mejora, e->poder, dt);
+		e->poder = ee_religion_recarga(rasgos_de(m, e->type_id), &mejora, e->poder,
+			e->type_id == EE_SK_POSEIDON_ID ? dt * EE_SK_POSEIDON_RECARGA : dt);
 	}
 	if (!r->cal.n_activas && !r->cal.enfermos) {
 		r->cal.resto_us = 0;
@@ -724,4 +733,45 @@ void religion_paso(ee_sk_match *m, float dt)
 			suelo_en, m);
 	}
 	robots_estallan(m);
+}
+
+int guion_calamidad(ee_sk_match *m, int team, uint32_t fila, int blanco, float x, float y)
+{
+	const ee_cal_blanco *b;
+	ee_cal_orden o;
+	int t, estado;
+
+	for (t = 0; m->religion && t < EE_CAL_TIPOS && m->religion->db->calamidad[t].fila != fila; t++)
+		;
+	if (!m->religion || t == EE_CAL_TIPOS)
+		return 0;
+	b = mira_blancos(m);
+	if (m->religion->db->calamidad[t].apunta == EE_CAL_APUNTA_BLANCO && blanco < 0) {
+		/* en un sitio: al mas cercano de los que la sufren */
+		float mejor = 0.0f;
+		size_t i;
+
+		for (i = 0; i < m->n_entities; i++) {
+			float dx = b[i].x - x, dy = b[i].y - y, d = dx * dx + dy * dy;
+
+			if (b[i].presente && b[i].vida > 0.0f && (b[i].afecta & (1u << t)) &&
+				(blanco < 0 || d < mejor)) {
+				blanco = (int)i;
+				mejor = d;
+			}
+		}
+	}
+	memset(&o, 0, sizeof o);
+	o.tipo = t;
+	o.equipo = team;
+	o.x = o.de_x = x;
+	o.y = o.de_y = y;
+	o.blanco = blanco;
+	o.poder = 1.0e9f;
+	o.alcance = m->width + m->height;
+	o.suelo = suelo_en(m, x, y);
+	estado = ee_calamidades_lanza(&m->religion->cal, &o, b, m->n_entities, zonas_del_paso(m));
+	if (estado == EE_LANZA_OK && t >= EE_CAL_DE_PROFETA && blanco >= 0)
+		robot_aplica(m, &m->entities[blanco], t, blanco, x, y);
+	return estado == EE_LANZA_OK || estado == EE_LANZA_PROTEGIDO;
 }

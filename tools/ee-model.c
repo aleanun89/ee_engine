@@ -232,7 +232,7 @@ static void cmd_verify(ee_ssa *a)
 			bad++;
 		free(data);
 	}
-	printf("modelos .cem: %ld  con malla: %ld  version 3 (no soportada): %ld  errores: %ld\n",
+	printf("modelos .cem: %ld  con malla: %ld  de version 3: %ld  errores: %ld\n",
 		total, with_mesh, v3, bad);
 	printf("nodos: %ld  con malla: %ld  sin malla: %ld\n", chunks, chunk_mesh, no_mesh_chunks);
 	printf("triangulos del nivel 0: %ld  vertices: %ld\n", tris, verts);

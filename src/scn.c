@@ -647,7 +647,7 @@ int ee_scn_get_object_placements(const ee_scn *s, ee_scn_object_placement **obje
 		}
 		if (!accepted)
 			continue;
-		if (count == 100000) {
+		if (count == EE_SCN_MAX_OBJETOS) {
 			free(result);
 			return -1;
 		}
@@ -655,8 +655,8 @@ int ee_scn_get_object_placements(const ee_scn *s, ee_scn_object_placement **obje
 			size_t next = capacity ? capacity * 2 : 64;
 			ee_scn_object_placement *grown;
 
-			if (next > 100000)
-				next = 100000;
+			if (next > EE_SCN_MAX_OBJETOS)
+				next = EE_SCN_MAX_OBJETOS;
 			grown = (ee_scn_object_placement *)realloc(result, next * sizeof *result);
 			if (!grown) {
 				free(result);
@@ -681,6 +681,56 @@ int ee_scn_get_object_placements(const ee_scn *s, ee_scn_object_placement **obje
 	*n_objects = count;
 	if (n_world_elements)
 		*n_world_elements = w.declared;
+	return 0;
+}
+
+/* ID, dueno, x, y, serie y un u16 a cero */
+#define TAM_COLOCADO 20u
+#define TAM_RECURSO 17u /* 01 clase 00 00, 0, 1.0f, cantidad y 0, sin alinear */
+
+static int es_colocado(const unsigned char *p, ee_scn_object_placement *o)
+{
+	uint32_t marca = lee_u32(p + TAM_COLOCADO), clase = marca >> 8;
+
+	if ((marca & 0xffu) != 1u || clase == 1u || clase > 6u || lee_u32(p + 24) != 0x80000000u ||
+		p[28] != 0x3f || lee_u32(p + 33) != 0 || lee_u16(p + 18) != 0)
+		return 0;
+	o->object_id = lee_u32(p);
+	o->owner_raw = lee_u16(p + 4);
+	o->x_raw = lee_u32(p + 6);
+	o->y_raw = lee_u32(p + 10);
+	o->auxiliary_raw = lee_u32(p + 14);
+	o->subtype_raw = lee_u32(p + 29);
+	return o->object_id != 0 && o->object_id <= 4095 && (o->owner_raw <= EE_SCN_MAX_PLAYERS ||
+		o->owner_raw == EE_SCN_OWNER_NEUTRAL) && o->x_raw <= UINT16_MAX && o->y_raw <= UINT16_MAX;
+}
+
+int ee_scn_get_map_objects(const ee_scn *s, ee_scn_object_placement **objects, size_t *n_objects)
+{
+	ee_scn_object_placement *v = NULL, o;
+	size_t n = 0, caben = 0, i;
+	ee_scn_world w;
+
+	if (!objects || !n_objects)
+		return -1;
+	*objects = NULL;
+	*n_objects = 0;
+	if (busca_mundo(s, &w) != 0)
+		return -1;
+	memset(&o, 0, sizeof o);
+	for (i = w.object_start; i + TAM_COLOCADO + TAM_RECURSO <= w.size; i++) {
+		if (!es_colocado(w.data + i, &o))
+			continue;
+		if (n == caben) {
+			caben = caben ? caben * 2 : 256;
+			v = (ee_scn_object_placement *)ee_realloc(v, caben * sizeof *v);
+		}
+		o.offset = i;
+		v[n++] = o;
+		i += TAM_COLOCADO + TAM_RECURSO - 1;
+	}
+	*objects = v;
+	*n_objects = n;
 	return 0;
 }
 
@@ -1046,4 +1096,231 @@ int ee_scn_get_bandos(const ee_scn *s, ee_scn_bando *bandos, int max_bandos, int
 				return -1;
 	*n_bandos = n;
 	return 0;
+}
+
+/* --------------------------------------------- objetos del mundo y estado inicial */
+
+/* Registro completo de una entidad de cualquier jugador, tambien del mundo (0). A los de
+ * ee_scn_get_player_objects anade los que llevan algo delante de la matriz, que son
+ * los transportes con gente dentro y las unidades con un camino pendiente:
+ *   +0x31 u32 cuantas lleva dentro y sus referencias (u32)
+ *   despues, u32 puntos del camino y 20 bytes por punto
+ *   despues, 12 bytes y la matriz de +0x45
+ * y los que estan fuera del mapa, con -10000 en la celda y en la posicion. */
+#define FUERA_DEL_MAPA 0xffffd8f0u
+#define DENTRO_MAX 64u
+#define CAMINO_MAX 64u
+
+static size_t registro_de_unidad(const unsigned char *d, size_t tam, size_t o, uint32_t jugador,
+		const unsigned char *ids, ee_scn_unidad *u)
+{
+	uint32_t id, dentro, camino;
+	size_t m, k;
+	float v[12], escala, n1;
+
+	if (o + EE_SCN_OBJECT_MIN > tam || lee_u16(d + o + 8) != 0x0101)
+		return 0;
+	id = lee_u32(d + o + 4);
+	if (id == 0 || id >= 4096 || !(ids[id >> 3] & (unsigned char)(1u << (id & 7u))) ||
+		d[o + 0x15] != jugador)
+		return 0;
+	dentro = lee_u32(d + o + 0x31);
+	if (dentro > DENTRO_MAX || o + 0x35 + 4 * (size_t)dentro + 4 > tam)
+		return 0;
+	camino = lee_u32(d + o + 0x35 + 4 * (size_t)dentro);
+	if (camino > CAMINO_MAX)
+		return 0;
+	m = o + 0x45 + 4 * (size_t)dentro + 20 * (size_t)camino;
+	if (m + 48 > tam)
+		return 0;
+	for (k = 0; k < 12; k++) {
+		v[k] = ee_scn_f32(d + m, k);
+		if (v[k] != v[k] || absoluto(v[k]) > 1.0e6f)
+			return 0;
+	}
+	escala = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+	n1 = v[4] * v[4] + v[5] * v[5] + v[6] * v[6];
+	if (escala < 0.99f || escala > 1.01f || n1 < 0.99f || n1 > 1.01f ||
+		absoluto(v[0] * v[4] + v[1] * v[5] + v[2] * v[6]) > 0.02f)
+		return 0;
+	memset(u, 0, sizeof *u);
+	u->fuera = lee_u32(d + o + 0x0a) == FUERA_DEL_MAPA && lee_u32(d + o + 0x0e) == FUERA_DEL_MAPA;
+	if (!u->fuera && (v[3] < 0.0f || v[3] > 4000.0f || v[7] < 0.0f || v[7] > 4000.0f ||
+		absoluto(v[11]) > 1000.0f))
+		return 0;
+	u->o.object_id = id;
+	u->o.player = jugador;
+	u->o.counter = lee_u32(d + o);
+	u->o.cell_a = u->fuera ? 0 : lee_u32(d + o + 0x0a);
+	u->o.cell_b = u->fuera ? 0 : lee_u32(d + o + 0x0e);
+	u->o.serial = lee_u32(d + o + 0x12) & 0xffffffu;
+	if (!u->fuera) {
+		u->o.x = v[3];
+		u->o.y = v[7];
+		u->o.z = v[11];
+	}
+	for (k = 0; k < 9; k++)
+		u->o.rot[k] = v[k + k / 3];
+	u->o.offset = o;
+	u->n_dentro = dentro;
+	for (k = 0; k < dentro && k < EE_SCN_DENTRO_MAX; k++)
+		u->dentro[k] = lee_u32(d + o + 0x35 + 4 * k);
+	return m + 48 - o;
+}
+
+int ee_scn_get_units(const ee_scn *s, ee_scn_unidad **unidades, size_t *n_unidades)
+{
+	ee_scn_world w;
+	ee_scn_player jugadores[EE_SCN_MAX_PLAYERS];
+	unsigned char ids[512];
+	size_t capacidad = 0, n = 0, scan;
+	ee_scn_unidad *lista = NULL;
+	uint32_t i;
+	int n_jugadores = 0, j;
+
+	if (unidades)
+		*unidades = NULL;
+	if (n_unidades)
+		*n_unidades = 0;
+	if (!unidades || !n_unidades || busca_mundo(s, &w) != 0)
+		return -1;
+	memset(ids, 0, sizeof ids);
+	for (i = 0, scan = 0x40; i < w.n_records; i++, scan += 76 + (size_t)lee_u32(w.data + scan + 4)) {
+		uint32_t id = lee_u32(w.data + scan);
+
+		if (id < 4096)
+			ids[id >> 3] |= (unsigned char)(1u << (id & 7u));
+	}
+	if (ee_scn_get_players(s, jugadores, EE_SCN_MAX_PLAYERS, &n_jugadores) != 0)
+		return -1;
+	/* el mundo acaba donde empieza la tabla del primer jugador, que va antes de su cola */
+	for (j = 0; j <= n_jugadores; j++) {
+		const unsigned char *d = w.data + (j ? jugadores[j - 1].queue_offset : w.object_start);
+		size_t tam = j ? jugadores[j - 1].queue_size :
+			(n_jugadores ? jugadores[0].queue_offset : w.size) - w.object_start, o;
+
+		for (o = 0; o + EE_SCN_OBJECT_MIN <= tam; ) {
+			ee_scn_unidad u;
+			size_t largo = registro_de_unidad(d, tam, o, (uint32_t)j, ids, &u);
+
+			if (!largo) {
+				o++;
+				continue;
+			}
+			if (n == 100000) {
+				free(lista);
+				return -1;
+			}
+			if (n == capacidad) {
+				capacidad = capacidad ? capacidad * 2 : 64;
+				lista = (ee_scn_unidad *)ee_realloc(lista, capacidad * sizeof *lista);
+			}
+			lista[n++] = u;
+			o += largo;
+		}
+	}
+	*unidades = lista;
+	*n_unidades = n;
+	return 0;
+}
+
+/* Tabla de tecnologias de la cola de un jugador, con las epocas y los recursos detras:
+ *   u8 1, u32 epocas (14 o 15), u32 1 o 2, u32 cuenta, cuenta - 1 filas de 7 bytes (id u32 y
+ *   tres marcas), u32 epoca actual, 3 bytes, epoca actual, inicial y final (u32), un u32 por
+ *   epoca, 16 bytes y los cinco recursos (u32).
+ * Devuelve cuantos sitios de la cola cumplen todo eso: solo vale si es uno. */
+static int estado_en_cola(const unsigned char *cola, size_t tam, ee_scn_inicio *out)
+{
+	int hallados = 0;
+	size_t o;
+
+	for (o = 0; o + 13 <= tam; o++) {
+		uint32_t n_epocas, cuenta, n, i;
+		size_t e, k;
+		int malo = 0;
+
+		if (cola[o] != 1)
+			continue;
+		n_epocas = lee_u32(cola + o + 1);
+		if ((n_epocas != 14 && n_epocas != 15) || lee_u32(cola + o + 5) < 1 || lee_u32(cola + o + 5) > 2)
+			continue;
+		cuenta = lee_u32(cola + o + 9);
+		if (cuenta < 1 || cuenta - 1 > EE_SCN_TECNOLOGIAS_MAX)
+			continue;
+		n = cuenta - 1;
+		e = o + 13 + 7 * (size_t)n;
+		k = e + 19 + 4 * (size_t)n_epocas;
+		if (k + 36 > tam)
+			continue;
+		for (i = 0; i < n && !malo; i++) {
+			const unsigned char *f = cola + o + 13 + 7 * (size_t)i;
+
+			malo = f[4] > 1 || f[5] > 1 || f[6] > 1;
+		}
+		if (malo || lee_u32(cola + e) >= n_epocas || lee_u32(cola + e + 11) >= n_epocas ||
+			lee_u32(cola + e + 15) >= n_epocas)
+			continue;
+		if (hallados++)
+			continue;
+		out->n_epocas = n_epocas;
+		out->epoca = lee_u32(cola + e);
+		out->epoca_inicial = lee_u32(cola + e + 11);
+		out->epoca_final = lee_u32(cola + e + 15);
+		out->ajuste_poblacion = (int32_t)lee_u32(cola + k);
+		for (i = 0; i < 5; i++)
+			out->recursos[i] = lee_u32(cola + k + 16 + 4 * (size_t)i);
+		out->n_tecnologias = n;
+		for (i = 0; i < n; i++) {
+			const unsigned char *f = cola + o + 13 + 7 * (size_t)i;
+
+			out->tecnologias[i].id = lee_u32(f);
+			out->tecnologias[i].marcas = (unsigned char)(f[4] | f[5] << 1 | f[6] << 2);
+		}
+	}
+	return hallados;
+}
+
+int ee_scn_get_inicio(const ee_scn *s, ee_scn_inicio *inicio, int max_inicio, int *n_inicio)
+{
+	ee_scn_player jugadores[EE_SCN_MAX_PLAYERS];
+	ee_scn_world w;
+	int n = 0, i;
+
+	if (n_inicio)
+		*n_inicio = 0;
+	if (!inicio || max_inicio <= 0 || !n_inicio || busca_mundo(s, &w) != 0 ||
+		ee_scn_get_players(s, jugadores, EE_SCN_MAX_PLAYERS, &n) != 0 || n > max_inicio)
+		return -1;
+	for (i = 0; i < n; i++) {
+		memset(&inicio[i], 0, sizeof inicio[i]);
+		inicio[i].player = jugadores[i].player;
+		if (estado_en_cola(w.data + jugadores[i].queue_offset, jugadores[i].queue_size,
+			&inicio[i]) != 1)
+			return -1;
+	}
+	*n_inicio = n;
+	return 0;
+}
+
+/* El bloque acaba en f32 0,35, f32 1, u32 limite, f32 1,5 y unas marcas: medido en los 63. */
+uint32_t ee_scn_get_limite(const ee_scn *s)
+{
+	static const unsigned char antes[8] = { 0x33, 0x33, 0xb3, 0x3e, 0, 0, 0x80, 0x3f };
+	static const unsigned char detras[4] = { 0, 0, 0xc0, 0x3f };
+	uint32_t limite = 0;
+	int b, hallados = 0;
+	size_t i;
+
+	for (b = 0; s && b < s->n_blocks; b++) {
+		const unsigned char *d = (const unsigned char *)s->block[b].data;
+
+		if (!d || s->block[b].size > 1024) /* los otros son mucho mayores */
+			continue;
+		for (i = 0; i + 16 <= s->block[b].size; i++)
+			if (!memcmp(d + i, antes, sizeof antes) && !memcmp(d + i + 12, detras, sizeof detras)) {
+				limite = lee_u32(d + i + 8);
+				hallados++;
+			}
+	}
+	return hallados == 1 && limite >= 1 && limite <= 100000 ? limite : 0;
 }

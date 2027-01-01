@@ -28,7 +28,7 @@ Estado: **sí** (el motor lo hace), **parte** (falta lo que se dice) o **no**.
 | El límite de población se reparte entre los jugadores; **las casas no lo suben, suben la moral** | sí (500 unidades en el mapa; se elige de 100 a 9000 en el menú o con `--limite-unidades`) |
 | La moral de casas y centros de ciudad hace que las tropas aguanten más | sí: un 10 % por punto, hasta 4 en el Capitolio y 2 en el centro de ciudad |
 | La caballería cuenta como dos de población | sí |
-| Hospital, muelle y aeropuerto curan lo suyo en su zona; templo y universidad protegen de calamidades y conversiones | sí: el aeropuerto, el puerto (a 6 celdas) y el hospital, que mejora al investigar; puntos por segundo y radio, por contrastar. El templo protege solo de las calamidades y a cualquiera; la universidad, solo de las conversiones y a su bando |
+| Hospital, muelle y aeropuerto curan lo suyo en su zona; templo y universidad protegen de calamidades y conversiones | sí: el aeropuerto, el puerto (a 6 celdas) y el hospital, que mejora al investigar; puntos por segundo y radio, por contrastar. También curan a los aliados (regla propia). El templo protege solo de las calamidades y a cualquiera; la universidad, solo de las conversiones y a su bando |
 | Elegir la época en la que empieza la partida | parte: se elige en el menú, o cada pueblo del escenario en la suya, con las mejoras de unidades y torres anteriores ya dadas (suposición); las demás se investigan |
 | Elegir las reservas iniciales y la dificultad del rival | parte: normales, por 3 o por 10 (cantidades propias) o cuatro de las originales, y rival activo o que solo se defiende |
 | Los edificios cambian de aspecto al avanzar de época | sí, con los datos de cada época |
@@ -50,7 +50,7 @@ Estado: **sí** (el motor lo hace), **parte** (falta lo que se dice) o **no**.
 | Área de efecto de bombas y artillería | sí, con daño completo en todo el radio (sin comprobar si se atenúa) |
 | Atacar en movimiento con Ctrl, patrullar, explorar, formaciones y comportamiento | parte: atacar en movimiento, patrullar, explorar, comportamiento y una formación casi cuadrada; escoltar es propio. No se puede elegir formación |
 | Aviso de ataque y salto a él con la barra espaciadora | sí; avisa solo de lo que no se ve en pantalla |
-| Las murallas paran proyectiles; la puerta se abre a los propios y se cierra ante el enemigo, y se puede bloquear | sí: el tiro recto se lo lleva la muralla enemiga que haya por medio y el parabólico pasa por encima; la propia no estorba (suposición). La puerta se bloquea con `M` |
+| Las murallas paran proyectiles; la puerta se abre a los propios y se cierra ante el enemigo, y se puede bloquear | sí: el tiro recto se lo lleva la muralla de cualquier enemigo que haya por medio, y ahí va también la flecha que se ve; el parabólico y las flechas pasan por encima con 1 de alcance menos (regla propia). Las propias y las de los aliados no estorban (suposición). La puerta se bloquea con `M` |
 | La puerta se hace eligiendo la muralla, sin ciudadanos | parte: aquí la levantan ciudadanos |
 | Los sacerdotes convierten y los profetas lanzan calamidades, gastando poder | sí, las seis del juego base; el tiempo de conversión y parte del daño son propios ([RELIGION.md](RELIGION.md)) |
 | Los robots gastan poder en sus habilidades: escudo, pulso, salto en el tiempo, teletransporte, resonador, tormenta y virus | sí; parte de las cifras son propias ([ROBOTS.md](ROBOTS.md)) |
@@ -141,7 +141,7 @@ Cómo lo resuelve el motor. Son decisiones propias, sin contrastar con el juego:
 
 | Regla | En el motor |
 | --- | --- |
-| Cada unidad y edificio ve hasta su línea de visión | sí, la de los datos (`+136`) y sus tecnologías (3055, 6003 y 9012); un edificio mira desde sus paredes y el relieve no tapa (suposiciones) |
+| Cada unidad y edificio ve hasta su línea de visión | sí, la de los datos (`+136`) y sus tecnologías (3055, 6003 y 9012); un edificio mira desde sus paredes y el relieve no tapa (suposiciones). Los portaaviones y los aviones ven más que en los datos: ×4 los del mar, ×2 el espacial y ×1,6 los aviones (valores propios) |
 | Exploración al empezar: por explorar, explorado o todo visible | sí, en el menú y con `--exploracion`; en «Por explorar» se conocen 16 celdas alrededor de cada centro (cifra propia) |
 | Los edificios enemigos se recuerdan como se vieron | sí, y se pueden atacar; no se sabe si han caído hasta volver a verlos |
 | Lo que no se ve no se ataca ni se persigue | sí; quien pierde a su enemigo va hasta donde lo vio por última vez |
@@ -206,7 +206,7 @@ Decisiones propias, en `src/ia-mar.c`:
 | Un caza puede tener su propio punto de reunión, que vale más que el de su aeropuerto | sí (`B` con el caza elegido) |
 | Teclas para elegir el avión sin órdenes más cercano (`A`, `B`, `D`, `F`) | no |
 | Portaaviones con aviones propios | sí: es la base de los suyos, que salen, repostan y se reparan a bordo y vuelven a él aunque se mueva. Quince, como el aeropuerto |
-| Los aviones embarcados solo usan portaaviones y los demás, solo aeropuertos | sí; es lo que dicen los constructores de los datos |
+| Los aviones embarcados solo usan portaaviones y los demás, solo aeropuertos | sí; es lo que dicen los constructores de los datos. Las versiones B y el blindaje de los portaaviones son propios, no del original |
 | Si se hunde el portaaviones, se pierden los de a bordo; los que vuelan buscan otro con sitio o se estrellan | sí |
 | Helicópteros de transporte | sí: 10 plazas, sin armas. Si los derriban, mueren los de dentro |
 | La fortaleza guarda unidades que no cuentan para la población y solo las suelta si caben | sí: 40 plazas, sale primero el último que entró; destruida, escapan los que caben |

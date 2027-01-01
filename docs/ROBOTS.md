@@ -10,11 +10,11 @@ el juego base y en la expansión salvo que se diga; **[p]** es propio.
 |---:|---|---|---:|---:|---:|---|---|---:|
 | 13 | Escudo | Apolo (230) | 50 | 45 s | 6 | una unidad | todas las unidades | 994 |
 | 14 | Pulso iónico | Apolo | 100 | 90 s | 8 | un sitio | todas las unidades | 995 |
-| 15 | Salto temporal | Hades (303) | 35 | 90 s | 8 | una unidad | todas menos animales y peces | 996 |
+| 15 | Salto temporal | Hades (303) | 60 (datos: 35) | 20 s (datos: 90) | 8 | una unidad | todas menos animales y peces | 996 |
 | 16 | Teletransporte | Hades | 25 | — | 10000 | un sitio | al propio Hades | 997 |
 | 17 | Resonador | Tempestad (267) | 75 | — | 8 | un sitio | todas las unidades | 1009 |
 | 18 | Tormenta de antimateria | Tempestad | 100 | 80 s | 6 | un sitio | lo que vuela | 1010 |
-| 19 | Nanovirus | Hades | 80 | 90 s | 8 | una unidad | robots | 1011 |
+| 19 | Nanovirus | Hades | 80 | 45 s (datos: 90) | 8 | una unidad | robots | 1011 |
 
 Quién lanza cada una sale de las filas de tipo 5 de `dbtechtree.dat`. El alcance está en `+120` de la fila; en las de los profetas es 0 y vale el
 de la unidad. Los conjuntos de `dbunitset.dat` traen también recursos y adornos: aquí se piden unidades con población.
@@ -23,7 +23,7 @@ de la unidad. Los conjuntos de `dbunitset.dat` traen también recursos y adornos
 |---|---:|---:|
 | Apolo | 150 | 3 |
 | Tempestad, Hades | 100 | 3 |
-| Poseidón (298) | 100 | 4 |
+| Poseidón (298) | 100 | 2 (datos: 4) |
 
 El Hades (tecnología 14003) y el Poseidón (14031) se entrenan en el Laboratorio cibernético (586).
 
@@ -36,10 +36,12 @@ héroes estrategas, que tienen 150 de poder. Aquí hacen lo mismo que el pulso; 
 
 - **Escudo**: 45 s y 2000 puntos **[d]**. Para la mitad de cada golpe hasta gastarlos **[p]**. Solo a unidades propias o aliadas **[p]**.
 - **Pulso iónico**: quien lo recibe sufre más daño (manual). Un 25 % más, a los enemigos a 4 celdas **[p]**.
-- **Salto temporal**: la unidad deja de estar en el mundo y vuelve al mismo sitio, o al más cercano libre, a los 90 s **[d]**. No vale para quien
+- **Salto temporal**: la unidad deja de estar en el mundo y vuelve al mismo sitio, o al más cercano libre, a los 20 s **[p]**. Al volver
+  descansa 45 s: en ese tiempo nadie puede volver a mandarla, ni el rival la elige **[p]**. Un aro con los segundos que faltan enseña a su dueño
+  dónde volverá **[p]**. No vale para quien
   lleva a otros dentro ni para un avión posado **[p]**.
 - **Teletransporte**: llega con 0,5 de la vida que tenía **[d]**, a tierra que el jugador ya conozca **[p]**. Van todos los Hades elegidos **[p]**.
-- **Resonador**: 7 veces el ataque de cada uno, entre 1 y 700 **[d]**, a los enemigos a 3 celdas **[p]**. La moral no lo para **[p]**.
+- **Resonador**: 7 veces el ataque de cada uno, entre 1 y 700 **[d]**, pero nunca más de la mitad de la vida entera de cada uno **[p]**, a los enemigos a 3 celdas **[p]**. La moral no lo para **[p]**.
 - **Tormenta**: los números de la fila son los del huracán **[d]**: 100 de daño por segundo, radio 5. Se mueve igual, por tierra y agua. No daña a
   los aviones posados **[p]**.
 - **Nanovirus**: 60 cada 3 s **[d]**. Se contagia como la peste, con 1,25 y 0,1 en los mismos campos **[d]**.
@@ -68,6 +70,20 @@ lanzan el pulso y el resonador a grupos de tres o más, el virus a robots, la to
 teletransporta ni hace estallar a las Furias.
 
 **Pruebas.** `ee-religion DATA.ssa robots` y la regla «religion» de `ee-play --check --escaramuza`.
+
+## Lo que se aparta de los datos **[p]**
+
+Con los números de los ficheros, unas pocas habilidades decidían la partida. Medido y cambiado:
+
+| Qué | Con los datos | Ahora |
+|---|---|---|
+| Salto temporal | Un Hades recarga 35 de poder en 12 s y cada salto duraba 90: tenía siempre 7 u 8 unidades fuera | 60 de poder, 20 s y 45 de descanso |
+| Resonador | Mataba de un golpe a tanques y robots enteros, cada 25 s | Como mucho, media vida por golpe |
+| Tempestad contra infantería | 12 veces su ataque: ocho acababan con 16 Guardianes en 5 s | 3 veces (`EE_SK_TEMPESTAD_VECES`); ningún otro robot pasa de 2,2 |
+| Nanovirus | 1.800 de daño a cada robot contagiado | 900 |
+| Poseidón | Un robot convertido cada 25 s | Uno cada 50 s |
+
+El resto de daños, vidas y precios de los robots se compensan entre sí y siguen siendo los de los datos.
 
 ## Sin comprobar con una partida original
 

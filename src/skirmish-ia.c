@@ -101,7 +101,7 @@ static float valor_unidad(const ee_sk_match *m, int team, uint32_t id, const rec
 		const ee_economy_object *b = ee_economy_get(m->economy, r->enemigos[i].tipo);
 
 		total += r->enemigos[i].cuantos;
-		contra += (float)r->enemigos[i].cuantos * ee_economy_multiplier(m->economy, o, b);
+		contra += (float)r->enemigos[i].cuantos * ee_sk_attack_factor(m->economy, o, b);
 	}
 	if (total)
 		contra /= (float)total;
@@ -258,8 +258,10 @@ typedef struct {
 	int en_casa;            /* soldados sin ordenes */
 	int ahora[7];           /* ciudadanos en cada recurso */
 	int *gente;             /* y en cada fuente */
-	float *viaje;           /* de cada fuente a su deposito, o -1 si no le sirve */
-	int *suyo;              /* cual es, de los de `depositos` */
+	float *viaje;           /* de cada fuente que le sirve a su deposito */
+	int *suyo;              /* cual es, de los de `depositos`, mas 1; 0, no le sirve */
+	int *utiles;            /* las fuentes que le sirven, sin orden */
+	size_t n_utiles, caben_utiles;
 	deposito_ia depositos[EE_SK_AI_DEPOSITOS];
 	int n_depositos;
 	int lejos;              /* una fuente en uso lejos de todos, o -1 */
@@ -377,69 +379,180 @@ static int a_salvo(const peligro_ia *lista, int n, float x, float y)
 	return 1;
 }
 
-/* Que se puede recolectar, a que ritmo y cuantos caben. */
+/* Lo que no depende de cual de las fuentes de un objeto sea. */
+#define EE_SK_AI_OBJETOS 64u
+typedef struct {
+	uint32_t id;     /* mas 1; 0, sin mirar */
+	int puede;       /* 1 si el ciudadano sabe sacarlo */
+	float ms;        /* milisegundos por unidad, o 0 */
+} objeto_ia;
+
+/* El repaso de las fuentes de un equipo. */
+typedef struct {
+	const ee_sk_match *m;
+	vista_ia *v;
+	int team;
+	peligro_ia peligros[EE_SK_AI_PELIGROS];
+	int n_peligros;
+	float carga, velocidad;
+	objeto_ia objetos[EE_SK_AI_OBJETOS];
+	float ritmo_lejos[7];
+	int plazas_lejos[7];
+	unsigned recursos;       /* los que se miran en esta vuelta */
+} repaso_ia;
+
+/* Que mira primero, en celdas desde la capital y desde cada deposito. */
+#define EE_SK_AI_ZONA 48.0f
+#define EE_SK_AI_ZONA_DEPOSITO 16.0f
+/* Con tantas plazas libres de un recurso no busca mas lejos. */
+#define EE_SK_AI_PLAZAS 60
+
+static const objeto_ia *objeto_de(repaso_ia *p, uint32_t id)
+{
+	objeto_ia *o = &p->objetos[id % EE_SK_AI_OBJETOS];
+
+	if (o->id != id + 1u) {
+		float ritmo = ee_sk_gather_rate(p->m, p->team, EE_SK_CITIZEN_ID, id);
+
+		o->id = id + 1u;
+		o->puede = ee_economy_can_gather(ee_economy_get(p->m->economy, EE_SK_CITIZEN_ID),
+			ee_economy_get(p->m->economy, id), p->m->epoch[p->team]);
+		o->ms = ritmo > 0.0f ? 1000.0f / ritmo : 0.0f;
+	}
+	return o;
+}
+
+/* Lo que traeria uno de esa fuente por segundo. */
+static float trae_de(repaso_ia *p, int i)
+{
+	const objeto_ia *o = objeto_de(p, p->m->sources[i].object_id);
+
+	return o->ms > 0.0f ? ee_plan_ritmo(o->ms, p->carga, p->v->viaje[i], p->velocidad, 0.0f) : 0.0f;
+}
+
+/* Apunta la fuente si le sirve y no la ha mirado ya. */
+static void mira_fuente(repaso_ia *p, int i)
+{
+	const ee_sk_match *m = p->m;
+	const ee_sk_entity *capital = &m->entities[m->capital[p->team]];
+	const ee_sk_source *s = &m->sources[i];
+	vista_ia *v = p->v;
+	float cerca = 1.0e30f, dx = s->x - capital->x, dy = s->y - capital->y, trae;
+	int k, suyo = 0, r = (int)s->resource_type, plazas;
+
+	if (r >= 7 || !(p->recursos & (1u << r)) || !(s->remaining > 0.0f) || v->suyo[i] ||
+		(s->dueno >= 0 && s->dueno != p->team) || !objeto_de(p, s->object_id)->puede ||
+		ee_sk_seen(m, p->team, s->x, s->y) == EE_SIN_EXPLORAR ||
+		(v->guia >= 0 && !llega_a_fuente(m, &m->entities[v->guia], s)) ||
+		!a_salvo(p->peligros, p->n_peligros, s->x, s->y))
+		return;
+	for (k = 0; k < v->n_depositos; k++) {
+		const ee_sk_entity *d = &m->entities[v->depositos[k].lugar];
+		float px = d->x - s->x, py = d->y - s->y, d2 = px * px + py * py;
+
+		if (d2 < cerca && (!es_granero(d->type_id) || r == EE_RESOURCE_FOOD)) {
+			cerca = d2;
+			suyo = k;
+		}
+	}
+	v->suyo[i] = suyo + 1;
+	v->viaje[i] = sqrtf(cerca);
+	if (v->n_utiles == v->caben_utiles) {
+		v->caben_utiles = v->caben_utiles ? 2 * v->caben_utiles : 1024;
+		v->utiles = (int *)ee_realloc(v->utiles, v->caben_utiles * sizeof *v->utiles);
+	}
+	v->utiles[v->n_utiles++] = i;
+	trae = trae_de(p, i);
+	plazas = ee_sk_source_slots(m, p->team, i);
+	if (dx * dx + dy * dy <= EE_SK_AI_ALCANCE * EE_SK_AI_ALCANCE) {
+		v->plan.plazas[r] += plazas;
+		v->plan.ritmo[r] = fmaxf(v->plan.ritmo[r], trae);
+	} else {
+		p->plazas_lejos[r] += plazas;
+		p->ritmo_lejos[r] = fmaxf(p->ritmo_lejos[r], trae);
+	}
+}
+
+static void mira_zona(repaso_ia *p, float x, float y, float radio)
+{
+	fuentes_zona z = fuentes_en(p->m, x - radio, y - radio, x + radio, y + radio);
+	int i;
+
+	while ((i = fuentes_sigue(&z)) >= 0)
+		mira_fuente(p, i);
+}
+
+/* De donde puede sacar cada recurso y cuanto rinde. Mira alrededor de la capital y de los
+ * depositos, y solo de lo que ande escaso sigue buscando por el resto del mapa. */
 static void mira_las_fuentes(const ee_sk_match *m, int team, vista_ia *v)
 {
 	const ee_sk_entity *capital = &m->entities[m->capital[team]];
 	const ee_economy_object *ciudadano = ee_economy_get(m->economy, EE_SK_CITIZEN_ID);
-	float ritmo_lejos[7] = { 0 };
-	int plazas_lejos[7] = { 0 }, k, r;
-	peligro_ia peligros[EE_SK_AI_PELIGROS];
-	int n_peligros = mira_los_peligros(m, team, peligros, EE_SK_AI_PELIGROS);
+	const float todo = (float)(m->width > m->height ? m->width : m->height);
 	ee_sk_stats stats;
+	float radio;
+	repaso_ia p;
 	size_t i;
+	int k, r;
 
+	memset(&p, 0, sizeof p);
+	p.m = m;
+	p.v = v;
+	p.team = team;
+	p.n_peligros = mira_los_peligros(m, team, p.peligros, EE_SK_AI_PELIGROS);
 	ee_sk_stats_team(m, team, EE_SK_CITIZEN_ID, 0, &stats);
-	for (i = 0; i < m->n_sources; i++) {
-		const ee_sk_source *s = &m->sources[i];
-		const ee_economy_object *o;
-		float cerca = 1.0e30f, dx = s->x - capital->x, dy = s->y - capital->y, por_segundo, trae;
+	p.velocidad = stats.speed;
+	p.carga = ciudadano && ciudadano->capacity > 0.0f ? ciudadano->capacity : 15.0f;
+	p.recursos = ~0u;
+	for (k = 0; k < v->n_depositos; k++) {
+		const ee_sk_entity *d = &m->entities[v->depositos[k].lugar];
 
-		v->viaje[i] = -1.0f;
-		if (!(s->remaining > 0.0f) || (s->dueno >= 0 && s->dueno != team) ||
-			s->resource_type >= 7 || ee_sk_seen(m, team, s->x, s->y) == EE_SIN_EXPLORAR)
-			continue;
-		o = ee_economy_get(m->economy, s->object_id);
-		if (!ee_economy_can_gather(ciudadano, o, m->epoch[team]) ||
-			(v->guia >= 0 && !llega_a_fuente(m, &m->entities[v->guia], s)) ||
-			!a_salvo(peligros, n_peligros, s->x, s->y))
-			continue;
-		for (k = 0; k < v->n_depositos; k++) {
-			const ee_sk_entity *d = &m->entities[v->depositos[k].lugar];
-			float px = d->x - s->x, py = d->y - s->y, d2 = px * px + py * py;
+		mira_zona(&p, d->x, d->y, EE_SK_AI_ZONA_DEPOSITO);
+	}
+	mira_zona(&p, capital->x, capital->y, EE_SK_AI_ZONA);
+	for (radio = EE_SK_AI_ZONA; radio < todo;) {
+		p.recursos = 0;
+		for (r = EE_RESOURCE_FOOD; r <= EE_RESOURCE_IRON; r++)
+			if (v->plan.plazas[r] + p.plazas_lejos[r] - v->ahora[r] < EE_SK_AI_PLAZAS)
+				p.recursos |= 1u << r;
+		if (!p.recursos)
+			break;
+		/* de lo que no es madera hay poco: se mira todo de una vez */
+		if (radio <= EE_SK_AI_ZONA)
+			for (i = 0; m->fuentes && i < m->fuentes->n_otros; i++)
+				mira_fuente(&p, m->fuentes->otros[i]);
+		p.recursos &= 1u << EE_RESOURCE_WOOD;
+		if (!p.recursos)
+			break;
+		radio *= 2.0f;
+		mira_zona(&p, capital->x, capital->y, radio);
+	}
+	/* donde ya trabaja alguien, este donde este; cada fuente, una vez */
+	p.recursos = ~0u;
+	for (i = 0; i < m->n_entities; i++) {
+		const ee_sk_entity *e = &m->entities[i];
+		int f = e->source, d;
 
-			if (d2 < cerca && (!es_granero(d->type_id) || s->resource_type == EE_RESOURCE_FOOD)) {
-				cerca = d2;
-				v->suyo[i] = k;
-			}
-		}
-		v->viaje[i] = sqrtf(cerca);
-		por_segundo = ee_sk_gather_rate(m, team, EE_SK_CITIZEN_ID, s->object_id);
-		trae = por_segundo > 0.0f ? ee_plan_ritmo(1000.0f / por_segundo, ciudadano &&
-			ciudadano->capacity > 0.0f ? ciudadano->capacity : 15.0f, v->viaje[i], stats.speed,
-			0.0f) : 0.0f;
-		r = (int)s->resource_type;
-		if (dx * dx + dy * dy <= EE_SK_AI_ALCANCE * EE_SK_AI_ALCANCE) {
-			v->plan.plazas[r] += ee_sk_source_slots(m, team, (int)i);
-			v->plan.ritmo[r] = fmaxf(v->plan.ritmo[r], trae);
-		} else {
-			plazas_lejos[r] += ee_sk_source_slots(m, team, (int)i);
-			ritmo_lejos[r] = fmaxf(ritmo_lejos[r], trae);
-		}
-		if (v->gente[i] <= 0)
+		if (!e->alive || e->team != team || e->type_id != EE_SK_CITIZEN_ID ||
+			e->state != EE_SK_GATHER || f < 0 || v->gente[f] <= 0)
 			continue;
-		if (v->lejos < 0 && v->viaje[i] > EE_SK_AI_LEJOS)
-			v->lejos = (int)i;
+		mira_fuente(&p, f);
+		if (!v->suyo[f])
+			continue;
+		if (v->viaje[f] > EE_SK_AI_LEJOS && (v->lejos < 0 || f < v->lejos))
+			v->lejos = f;
 		/* lo que mejoraria poblar su deposito: lo que esta pegado a el */
-		if (v->viaje[i] <= (1.0f + EE_SK_BONO_CERCA) * EE_SK_CELDA_JUEGO &&
-			(r == EE_RESOURCE_FOOD) == es_granero(m->entities[v->depositos[v->suyo[i]].lugar].type_id) &&
+		d = v->suyo[f] - 1;
+		r = (int)m->sources[f].resource_type;
+		if (v->viaje[f] <= (1.0f + EE_SK_BONO_CERCA) * EE_SK_CELDA_JUEGO &&
+			(r == EE_RESOURCE_FOOD) == es_granero(m->entities[v->depositos[d].lugar].type_id) &&
 			r != EE_RESOURCE_WOOD)
-			v->depositos[v->suyo[i]].trae[r] += trae * (float)v->gente[i];
+			v->depositos[d].trae[r] += trae_de(&p, f);
 	}
 	for (r = 0; r < 7; r++)
 		if (!v->plan.plazas[r]) {
-			v->plan.plazas[r] = plazas_lejos[r];
-			v->plan.ritmo[r] = ritmo_lejos[r];
+			v->plan.plazas[r] = p.plazas_lejos[r];
+			v->plan.ritmo[r] = p.ritmo_lejos[r];
 		}
 }
 
@@ -683,19 +796,20 @@ static int mejor_fuente(const ee_sk_match *m, const vista_ia *v, const ee_sk_ent
 {
 	float mejor_nota = 1.0e30f;
 	int mejor = -1;
-	size_t i;
+	size_t k;
 
-	for (i = 0; i < m->n_sources; i++) {
+	for (k = 0; k < v->n_utiles; k++) {
+		int i = v->utiles[k];
 		const ee_sk_source *s = &m->sources[i];
 		float dx = s->x - e->x, dy = s->y - e->y, nota;
 
-		if (v->viaje[i] < 0.0f || (int)s->resource_type != recurso ||
-			v->gente[i] >= ee_sk_source_slots(m, e->team, (int)i))
+		if ((int)s->resource_type != recurso ||
+			v->gente[i] >= ee_sk_source_slots(m, e->team, i))
 			continue;
 		nota = 0.3f * sqrtf(dx * dx + dy * dy) + 2.0f * v->viaje[i];
-		if (nota < mejor_nota) {
+		if (nota < mejor_nota || (nota == mejor_nota && i < mejor)) {
 			mejor_nota = nota;
-			mejor = (int)i;
+			mejor = i;
 		}
 	}
 	return mejor;
@@ -1063,4 +1177,5 @@ void ia_piensa(ee_sk_match *m, int team, float dt)
 	free(v.gente);
 	free(v.suyo);
 	free(v.viaje);
+	free(v.utiles);
 }

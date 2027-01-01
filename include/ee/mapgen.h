@@ -11,13 +11,16 @@
  * mismas distancias. No trae unidades ni edificios: los jugadores del bloque mundo
  * tienen la cola vacia.
  *
- * Entre los inicios hay siempre camino por tierra, MENOS EN LAS ISLAS
- * (EE_MAPGEN_ISLAS): ahi el mar separa a los rivales y solo se llega por agua o
+ * Entre los inicios hay siempre camino por tierra, MENOS EN LAS ISLAS Y EL ARCHIPIELAGO
+ * (ee_mapgen_separa): ahi el mar separa a los rivales y solo se llega por agua o
  * por aire; con mas de dos, los del mismo bando pueden compartir isla.
  *
  * En el bioma del espacio, plataformas de roca, el vacio hace el papel del mar: esta
  * a altura 0, no hundido, y se reconoce por el bit 7 de la capa de tipos. El motor
  * aun no corta el paso por el (docs/FORMATOS.md, "El espacio").
+ *
+ * Los riscos cortan el paso (EE_SCN_CORTA), salvo en los mapas de antes. No dejan a nadie
+ * encerrado: lo alto que se queda sin subida se cierra entero.
  *
  * El relieve usa solo enteros, asi que la misma configuracion da los mismos bytes en 32 y
  * 64 bits. */
@@ -49,6 +52,12 @@ enum {
 	EE_MAPGEN_ISLAS,
 	EE_MAPGEN_MAR_INTERIOR,
 	EE_MAPGEN_LLANURAS,
+	/* desde aqui no las hay con `antiguo` */
+	EE_MAPGEN_RIOS,
+	EE_MAPGEN_LAGOS,
+	EE_MAPGEN_COSTA,
+	EE_MAPGEN_ARCHIPIELAGO,
+	EE_MAPGEN_CORDILLERAS,
 	EE_MAPGEN_FORMAS
 };
 
@@ -65,7 +74,15 @@ typedef struct {
 	int forma;  /* EE_MAPGEN_CONTINENTE... */
 	int jugadores; /* 0 son 2; con 2 el mapa no depende de los bandos */
 	int bando[EE_MAPGEN_JUGADORES]; /* 0, por libre; los iguales salen juntos */
+	int antiguo; /* 0, el generador de ahora; los otros, para las partidas de entonces: */
 } ee_mapgen_config;
+
+enum {
+	EE_MAPGEN_ACTUAL = 0,
+	EE_MAPGEN_PRIMERO,  /* pocos bosques y peces, hasta la version 17 de red */
+	EE_MAPGEN_SEGUNDO,  /* mas bosques y peces, con las costas de antes: de la 18 a la 24 */
+	EE_MAPGEN_ANTIGUOS
+};
 
 /* 0 si va bien; se libera con ee_scn_free. -1 si la configuracion no es valida. */
 int ee_mapgen_crea(const ee_mapgen_config *config, ee_scn *salida);
@@ -77,6 +94,9 @@ const char *ee_mapgen_nombre_forma(int i);
 
 /* Cuantos jugadores caben, de 2 a EE_MAPGEN_JUGADORES; 0 si no existe el tamano. */
 int ee_mapgen_caben(int tamano, int forma);
+
+/* 1 si en esa forma el mar separa a los rivales. */
+int ee_mapgen_separa(int forma);
 
 /* 1 si el bioma usa terrenos y objetos que solo trae The Art of Conquest. */
 int ee_mapgen_bioma_expansion(int i);

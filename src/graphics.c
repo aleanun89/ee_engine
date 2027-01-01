@@ -98,10 +98,12 @@ static int tiene_extension(const char *ruta)
  * de modelo o textura. La ultima textura de sombra que aparezca se guarda en
  * `sombra`, que puede venir ya rellena desde el area. */
 static int region_valida(const unsigned char *data, size_t size, size_t desde, size_t hasta,
-		char *sombra, size_t cap)
+		char *sombra, size_t cap, char extra[2][EE_GRAPHICS_PATH_MAX + 1])
 {
 	size_t p = desde;
+	int n_extra = 0;
 
+	extra[0][0] = extra[1][0] = '\0';
 	while (p < hasta) {
 		const char *texto;
 		uint32_t largo;
@@ -117,6 +119,8 @@ static int region_valida(const unsigned char *data, size_t size, size_t desde, s
 			return 0;
 		if (empieza_por(texto, largo, "textures\\sha_"))
 			copia_ruta(sombra, cap, texto, largo);
+		else if (empieza_por(texto, largo, "textures\\") && n_extra < 2)
+			copia_ruta(extra[n_extra++], sizeof extra[0], texto, largo);
 		p += 4 + largo;
 	}
 	return 1;
@@ -125,7 +129,8 @@ static int region_valida(const unsigned char *data, size_t size, size_t desde, s
 /* Busca el campo de nombre y el bloque numerico del registro. */
 static int busca_bloque(const unsigned char *data, size_t size, size_t desde,
 		const char *nombre, uint32_t largo, uint32_t ultimo_id, uint32_t count,
-		size_t *campo, uint32_t *id, char *sombra, size_t cap)
+		size_t *campo, uint32_t *id, char *sombra, size_t cap,
+		char extra[2][EE_GRAPHICS_PATH_MAX + 1])
 {
 	size_t f, tope;
 
@@ -139,7 +144,7 @@ static int busca_bloque(const unsigned char *data, size_t size, size_t desde,
 			continue;
 		if (data[f + largo] != 0)
 			continue;
-		if (!region_valida(data, size, desde, f, sombra, cap))
+		if (!region_valida(data, size, desde, f, sombra, cap, extra))
 			continue;
 		gid = ee_u32(data + f + EE_GRAPHICS_RAW_FIELD + 4);
 		if (gid == 0 || gid >= count || gid <= ultimo_id)
@@ -185,7 +190,7 @@ int ee_graphics_load(ee_ssa *archive, ee_graphics_db *out)
 		const char *nombre, *modelo = NULL, *textura = NULL;
 		uint32_t largo, n_modelo = 0, n_textura = 0, gid;
 		size_t fin, campo, q;
-		char sombra[EE_GRAPHICS_PATH_MAX + 1];
+		char sombra[EE_GRAPHICS_PATH_MAX + 1], extra[2][EE_GRAPHICS_PATH_MAX + 1];
 		int tiene_area = 0;
 		ee_graphic *grafico;
 
@@ -234,7 +239,7 @@ int ee_graphics_load(ee_ssa *archive, ee_graphics_db *out)
 			continue;
 		}
 		if (!busca_bloque(data, size, fin, nombre, largo, ultimo_id, count, &campo, &gid,
-				sombra, sizeof sombra)) {
+				sombra, sizeof sombra, extra)) {
 			p += 4 + largo;
 			continue;
 		}
@@ -253,6 +258,7 @@ int ee_graphics_load(ee_ssa *archive, ee_graphics_db *out)
 			copia_ruta(grafico->texture, sizeof grafico->texture, textura, n_textura);
 		copia_ruta(grafico->shadow, sizeof grafico->shadow, sombra,
 			(uint32_t)strlen(sombra));
+		memcpy(grafico->extra, extra, sizeof grafico->extra);
 		ultimo_id = gid;
 		p = campo + EE_GRAPHICS_RAW_FIELD;
 	}

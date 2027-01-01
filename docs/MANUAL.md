@@ -35,6 +35,7 @@ todo se hace con el ratón y el teclado, y los comandos de esta guía se copian 
 23. [Diplomacia](#23-diplomacia)
 24. [Multijugador en red local](#24-multijugador-en-red-local)
 25. [Héroes y maravillas](#25-héroes-y-maravillas)
+26. [Campañas](#26-campañas)
 
 ---
 
@@ -139,15 +140,16 @@ a otro) y **Completa** (el ratón no sale). Para arrancar así, añade `--ventan
 monitores muy grandes, como un 4K, el juego se dibuja a menos resolución y se amplía, para que vaya fluido.
 
 **Mover el mapa con el ratón.** Lleva el ratón a un borde o a una esquina y la cámara va hacia allí. En **Opciones**, **Ratón al borde** elige
-la velocidad (**Lento**, **Normal** o **Rápido**) o **Nada** para apagarlo. En modo **Ventana** el ratón puede salirse y entonces la cámara se
-para: va mejor en **Completa** o **Sin bordes**.
+la velocidad (**Lento**, **Normal** o **Rápido**) o **Nada** para apagarlo. En modo **Ventana** sigue
+moviéndose aunque el ratón se salga un poco, y se para si se aleja.
 
 **Descripciones.** En **Opciones**, **Descripciones** elige cuándo salen: **Con Alt** (mientras la mantienes pulsada, lo normal), **Siempre**
 (al dejar el ratón encima) o **Nunca**. Al arrancar se puede elegir con `--fichas alt`, `siempre` o `nunca`.
 
 **Sonido.** En **Opciones** hay tres controles: **Volumen**, para todo; **Efectos**, para lo que pasa en el mapa, y **Música**. Los
 efectos bajan al alejarse de lo que miras, y lo que tapa la niebla no se oye. Las voces de tus unidades y los avisos se oyen
-siempre. `F8` silencia todo, también la música. El sonido corre en su propio hilo, así que el juego no se detiene por él.
+siempre. `F8` silencia todo, también la música. La del menú calla
+mientras se oye la narración de una misión y vuelve al acabar o al callarla. El sonido corre en su propio hilo, así que el juego no se detiene por él.
 
 **Música.** Es opcional. Pon tus `.mp3` en una carpeta `Musica` dentro de la del juego, o usa `--musica CARPETA`. Lo que suena
 depende del nombre del fichero; el número que lleve da igual:
@@ -166,7 +168,8 @@ En la carpeta portable están en `juego/Musica`: puedes añadir o quitar temas. 
 **Mapas aleatorios.** En la primera casilla, **Mapa**, cambia «Escenario» por «Aleatorio». Aparecen estas opciones:
 
 - **Tamaño:** doce, de 80 × 80 a 3840 × 3840 celdas. Los mayores tardan más en generarse. «Inabarcable» (3840) ocupa
-  unos 3,3 GB de memoria al jugar. «Descomunal» (2048), «Monumental» (3072) e «Inabarcable» solo están en la versión de
+  unos 3,5 GB de memoria al jugar. En todos hay bosques amplios y, donde hay mar, bancos de peces repartidos y cerca de tu base. Son proporcionales a la superficie, así que un mapa
+  grande tiene muchos más; solo en los dos mayores hay algo menos de bosque por celda. «Descomunal» (2048), «Monumental» (3072) e «Inabarcable» solo están en la versión de
   64 bits, que es la de la carpeta portable; una partida guardada en ellos no se abre en la de 32.
 - **Jugadores:** el botón «2 jugadores» abre **Jugadores y bandos**: hasta ocho, según quepan en el mapa (en los escenarios, los que traigan), con el
   tipo de
@@ -183,7 +186,25 @@ En la carpeta portable están en `juego/Musica`: puedes añadir o quitar temas. 
   ![Jugadores y bandos](img/menu-jugadores.png)
 
 - **Bioma:** templado, desierto, nieve, tropical, sabana, bosque seco y espacio. El espacio necesita The Art of Conquest.
-- **Forma:** continente, tierras altas, islas, mar interior y llanuras.
+- **Forma:** diez, y en todas las costas y los bosques salen con formas naturales:
+
+  | Forma | Cómo es |
+  |---|---|
+  | Continente | Una gran tierra rodeada de mar, con algún islote y trechos de acantilado |
+  | Tierras altas | Mesetas con riscos: se sube por las cuestas |
+  | Islas | Una isla por jugador; los aliados pueden compartirla |
+  | Mar interior | Un mar en el centro |
+  | Llanuras | Casi todo tierra abierta |
+  | Ríos | Ríos entre los jugadores, con vados para cruzar |
+  | Lagos | Tierra con grandes lagos, buenos para pescar |
+  | Costa | El mar entra por un lado del mapa |
+  | Archipiélago | Islas más pequeñas y muchas sin dueño, con recursos |
+  | Cordilleras | Sierras entre los jugadores, con pasos fáciles de defender |
+
+- **Riscos:** en los mapas aleatorios cortan el paso a las unidades de tierra y encima no se construye. Se reconocen por la roca en
+  pendiente. Los aviones y helicópteros los cruzan. Siempre hay camino hasta los demás jugadores, salvo en Islas y Archipiélago, donde
+  separa el mar. En los escenarios del juego se siguen subiendo.
+- **Reparto:** cada jugador tiene más o menos las mismas minas, comida y madera cerca de su base.
 - **Semilla:** el mismo número, con las mismas opciones, da siempre el mismo mapa. **Otra semilla** elige uno nuevo.
 
 **Jugadores de un escenario.** Juega cada pueblo del mapa, hasta doce, con su nombre, su color, sus recursos y su propia IA. Tú eres
@@ -193,7 +214,8 @@ siempre el primero. En **Jugadores y bandos** eliges el tipo y la civilización 
 - **A mano:** pones tú los bandos, como en un mapa aleatorio.
 
 Con las alianzas **Libres** se pueden cambiar durante la partida ([punto 23](#23-diplomacia)). En cuatro mapas todos son aliados tuyos, porque
-la guerra la empezaba el guión de la campaña, que aquí no se ejecuta: en ellos van todos contra ti.
+la guerra la empezaba el guion de la campaña, que en una escaramuza no se ejecuta: en ellos van todos contra ti. Con su historia y sus
+objetivos se juegan en **Campañas** ([punto 26](#26-campañas)).
 
 En **Época inicial**, «La de cada uno» viene puesta: cada pueblo empieza en la época que le corresponde en el mapa, y no todos en la misma. En
 Waterloo, por ejemplo, los ejércitos empiezan en la Industrial y varios pueblos belgas en el Renacimiento. Si eliges una época, empiezan todos en
@@ -217,8 +239,8 @@ Los edificios enemigos que descubres se quedan dibujados como los viste, aunque 
 atacarlos. Solo se construye en terreno explorado. El rival juega con las mismas reglas: también tiene que buscarte.
 
 En un mapa aleatorio, todos los jugadores empiezan con un Capitolio, cuatro ciudadanos y recursos cerca. Para una partida igualada, es mejor que un
-escenario de campaña. En la forma
-«Islas» necesitarás un puerto y transportes para llegar hasta el rival, que también los usa. Ver
+escenario de campaña. En las formas
+«Islas» y «Archipiélago» necesitarás un puerto y transportes para llegar hasta el rival, que también los usa. Ver
 [punto 13](#13-aeronaves-y-barcos).
 
 El resto de este punto explica cómo arrancar un mapa concreto sin pasar por el menú.
@@ -297,7 +319,7 @@ Opciones útiles (todas opcionales):
 ## 3. La pantalla
 
 - **Arriba a la izquierda:** las reservas de comida, madera, piedra, oro y hierro, y la población (junto al icono de persona, las unidades que tienes
-  y tu máximo: `4/250`).
+  y tu máximo: `4/250`). Deja el ratón quieto sobre un recurso para ver cuántos ciudadanos lo recogen; en la comida, también cuántos barcos de pesca.
 - **Arriba a la derecha:** la época actual, el reloj y el botón de investigación.
 - **Abajo:** la selección (nombre, vida, lo que está haciendo y la cola de producción con su avance; si hay varias
   unidades, un resumen por tipo), la **tarjeta de órdenes** con las casillas de edificios y unidades, y el minimapa. Cada casilla tiene su
@@ -337,6 +359,7 @@ sale solo un cartel con la nota `R: jugar otra partida`.
 | `Shift` + clic | Añade unidades a la selección. |
 | `1` a `9` y `0` | Con un edificio que entrena seleccionado, encolan la unidad de esa casilla (la décima es `0`). Si ese número tiene un grupo guardado, seleccionan el grupo y la cámara va a él, aunque haya un edificio elegido; la unidad de esa casilla se encarga entonces con un clic. |
 | `Ctrl` + `0` a `9` | Guarda la selección como grupo. |
+| `F4` | Abre o cierra la **vista del ejército**. Ver [Organizar el ejército](#organizar-el-ejército). |
 | `D` | Selecciona el siguiente ciudadano parado. Sin nada seleccionado, el panel dice cuántos hay. |
 | Espacio | Lleva la cámara a la unidad o el edificio seleccionado; con varios, a su centro. Sin nada seleccionado, al último ataque que has sufrido. |
 | `W` + clic | Avanzar atacando: van al punto y pelean con lo que encuentran. Vale en el mapa y en el minimapa. |
@@ -366,20 +389,62 @@ sale solo un cartel con la nota `R: jugar otra partida`.
 | `B` | Con un transporte seleccionado, lo desembarca en la orilla de al lado; con un helicóptero de transporte, los baja allí mismo; con una fortaleza o un teletransportador, saca a los de dentro; con un aeropuerto o un portaaviones, pasa la selección a sus aviones; con cazas, les pone su propio punto de reunión. Ver [punto 13](#13-aeronaves-y-barcos). |
 | `P` | Pausa (solo si entraste por el menú). |
 | `R` | Reinicia la partida. Desde el menú, pide confirmación. |
+| `F1` | En una misión de campaña, abre los objetivos. Ver [punto 26](#26-campañas). |
 | `F5` / `F9` | Guarda la partida rápida / la carga (solo si entraste por el menú). |
 | `F6` | Abre la diplomacia, con tres jugadores o más. Ver [punto 23](#23-diplomacia). |
 | `F7` | Oculta la zona del Capitolio o alista partisanos, con esos poderes. Ver [punto 20](#20-civilizaciones). |
 | `F8` | Silencia el sonido o lo vuelve a activar. |
+| `Intro` | Abre la conversación; `Intro` otra vez envía el mensaje y `Esc` lo cancela (solo si entraste por el menú). Jugando a solas, ahí se escriben los [trucos](#trucos). |
 | `Alt` (mantenida) | Enseña la descripción de la unidad o el botón que hay bajo el ratón. |
 | `Alt+Intro` o `F11` | Pasa de ventana a pantalla completa y al revés. |
 | `Esc` | Cancela la construcción; si no hay nada abierto, sale del programa o, si entraste por el menú, abre la pausa. Con el panel de investigación abierto, lo cierra. |
 | `Q` | Sale del programa; desde el menú, abre la pausa. |
 
+### Trucos
+
+Son frases del juego original. Pulsa `Intro`, escribe la frase y vuelve a pulsar `Intro`; da igual usar mayúsculas. Valen en escaramuzas y campañas
+contra la máquina. **En una partida en red no hacen nada**: la frase sale como un mensaje más.
+
+| Frase | Qué hace |
+|---|---|
+| `display cheats` | Enseña la lista |
+| `atm` | +1.000 de oro |
+| `you said wood` | +1.000 de madera |
+| `rock&roll` | +1.000 de piedra |
+| `creatine` | +1.000 de hierro |
+| `boston food sucks` | +1.000 de comida |
+| `all your base are belong to us` | +100.000 de cada recurso |
+| `my name is methos` | +100.000 de cada recurso y descubre el mapa |
+| `asus drivers` | Descubre el mapa: ves el terreno, pero no lo que hay en la niebla |
+| `coffee train` | Cura a todas tus unidades |
+| `i have the power` | Llena el poder de tus profetas, sacerdotes y robots |
+| `friendly skies` | Llena el depósito de tus aviones |
+| `win` o `somebody set up us the bomb` | Ganas |
+| `ahhhcool` | Pierdes |
+| `the big dig` | Te quedas sin ningún recurso |
+| `boston rent`, `uh, smoke?`, `slimfast` | Te quedas sin oro, sin madera o sin comida |
+| `mine your own business` | Te quedas sin piedra, oro ni hierro |
+
 ### Ratón
+
+El puntero dice qué hará el clic derecho con lo que tienes elegido. Son los del juego original, que el motor lee de tu copia:
+
+| Puntero | Qué anuncia |
+|---|---|
+| Lanza dorada | Elegir, o ir hasta ahí |
+| Espada | Atacar. La grande, avanzar atacando o lanzar un misil |
+| Pala y cesta | Recoger ese recurso |
+| Martillo | Construir, seguir una obra o reparar |
+| Mano | Subir a un transporte, entrar en un edificio, poblar, escoltar o volver al aeropuerto |
+| Manos juntas | Convertir |
+| Rayo | Lanzar una calamidad o la habilidad de un robot |
+| Estandarte | Poner el punto de reunión |
+| Aspa roja | Con eso no se puede |
+
 
 | Acción | Qué hace |
 |---|---|
-| Clic izquierdo | Selecciona una unidad o edificio. Sobre un recurso, enseña cuánto le queda. Sobre la tarjeta, elige la casilla. |
+| Clic izquierdo | Selecciona una unidad o edificio. Sobre algo de otro jugador, enseña [de quién es y sus estadísticas](#ver-lo-de-otros-jugadores). Sobre un recurso, cuánto le queda. Sobre la tarjeta, elige la casilla. |
 | Arrastrar con el izquierdo | Selecciona lo que quede en el recuadro. Si hay soldados, los ciudadanos no entran. Con `Shift` se suma a lo que tenías. |
 | Doble clic | Selecciona todas las unidades (o edificios) de ese tipo que se ven. |
 | Clic derecho | Da órdenes a las unidades seleccionadas: mover, recolectar (los que no recolectan van a ese sitio), atacar, terminar una obra propia o reparar un edificio propio dañado. Con sacerdotes, sobre un enemigo, convertirlo. |
@@ -393,6 +458,46 @@ sale solo un cartel con la nota `R: jugar otra partida`.
 | Clic derecho al construir | Cancela la construcción. |
 
 > Al colocar un edificio, la huella sigue al ratón: verde si se puede levantar ahí, roja si no (el motivo aparece arriba).
+
+### Ver lo de otros jugadores
+
+Haz clic izquierdo en una unidad o un edificio de otro jugador que se vea. Queda marcado con un aro de su color y el panel dice:
+
+- **De quién es:** el jugador, en su color, y si es enemigo, aliado o neutral.
+- **Su vida**, y en las unidades el ataque, el alcance, la velocidad y las cinco protecciones. En verde, lo que le suman sus mejoras. Deja el ratón
+  sobre una casilla para ver qué es.
+- **En los edificios**, el ataque si tienen armas, las protecciones y cuánto llevan construido si están en obras.
+
+No dice lo que hace, lo que está entrenando ni lo que lleva dentro. El panel se cierra si deja de verse, si cae o si seleccionas algo tuyo.
+
+### Organizar el ejército
+
+**Los grupos, a la vista.** A la izquierda, bajo los recursos, hay una ficha por cada grupo que tengas: su número (en rojo si está peleando), la
+unidad que más abunda, cuántas son y la vida que les queda. El punto de la esquina avisa de que alguna está parada.
+
+| En la ficha de un grupo | Qué hace |
+|---|---|
+| Clic | Lo selecciona sin mover la cámara. |
+| Doble clic | Lo selecciona y lleva la cámara. |
+| `Shift` + clic | Lo añade a lo que ya tenías seleccionado. |
+| `Ctrl` + clic | Mete en el grupo lo que tengas seleccionado, sin sacar a los que ya están. |
+| Clic derecho | Abre la vista del ejército por ese grupo. |
+
+**La vista del ejército.** Se abre con `F4` o con el botón **Ejército**. La partida sigue mientras tanto, y puedes dar órdenes en el mapa sin cerrarla.
+
+- **A la izquierda**, todas tus unidades, las que no tienen grupo y los diez grupos. Un clic enseña lo que hay dentro; un doble clic, además, lo
+  selecciona y lleva la cámara. El **+** de cada grupo mete en él lo que tengas seleccionado.
+- **Arriba**, las clases: Tierra, Mar, Aire y Trabajo (ciudadanos, pesqueros y mercantes). `Tab` pasa de una a otra.
+- **En el centro**, una tarjeta por tipo de unidad: cuántas hay, su vida, y cuántas luchan, están paradas o están heridas. Un clic selecciona todas las de ese
+  tipo y `Shift` + clic las suma. Si no caben todas, usa la rueda o `RePág` y `AvPág`.
+- **Abajo**, lo que se hace con lo que ves en ese momento:
+  - **Elegir**, **Parados** y **Heridos** seleccionan a todas, a las que no tienen órdenes o a las que están por debajo del 60 % de su vida.
+  - **Ir allí** lleva la cámara hasta ellas.
+  - **Repartir** pone en grupos el ejército que no tiene ninguno: infantería, caballería, blindados, artillería, apoyo, flota y aviación, cada clase en
+    el suyo. No toca los grupos que hayas hecho tú. Púlsalo otra vez cuando lleguen refuerzos y se unirán a los de su clase.
+  - **Disolver** deshace el grupo elegido. Las unidades se quedan.
+
+Las unidades que van en un transporte o están guardadas en su base se cuentan («dentro»), pero no se pueden seleccionar desde aquí.
 
 ## 5. Recursos y depósitos
 
@@ -487,6 +592,8 @@ La letra de cada casilla es la que vale: con edificios de un poder de civilizaci
 
 El Capitolio no se construye: ya lo tienes al empezar o se consigue **poblando**.
 
+**Al acabar un asentamiento**, los ciudadanos que lo han levantado se ponen a recoger lo más cercano, si hay algo a 12 celdas o menos.
+
 **Poblar un asentamiento.** Selecciona ciudadanos, pulsa `H` y haz clic en el edificio:
 
 | Ciudadanos dentro | El edificio pasa a ser |
@@ -509,7 +616,7 @@ El **Granero** también se puebla: con ocho dentro, sus granjas rinden un 24 % m
 - Su panel dice cuántos hay dentro y cuánto suma.
 - **Poblar no da moral por sí mismo**: la dan las casas. Pero solo la tienen el centro de ciudad y el Capitolio, así que poblar un
   asentamiento es lo que le abre la puerta ([punto 11](#11-moral-de-la-ciudad)).
-- Un segundo Capitolio también te protege: no pierdes la partida mientras te quede uno.
+- Un segundo Capitolio o un centro de ciudad también te protegen: no pierdes la partida mientras te quede uno.
 
 Los edificios de la época nueva cambian de aspecto al avanzar.
 
@@ -555,8 +662,9 @@ falta. Los nombres de esta tabla son los que usa el motor; manda el que sale en 
 - **Unidades sustituidas:** al investigar una mejora de clase, la unidad vieja desaparece de la tarjeta y las que ya tenías se
   convierten en la nueva. Las de épocas pasadas tampoco salen.
 - **Desde Imperial no hay galería de tiro** y desde Atómica I no hay establo: la infantería y los vehículos ocupan su lugar.
-- **Curación:** el Hospital cura a tu gente dentro de su radio, que se dibuja al seleccionarlo o al colocarlo. El Médico cura a las personas y el
-  Apolo a los robots; en reposo van solos al herido que tengan a diez celdas o menos. Dos curaciones a la vez no se suman.
+- **Curación:** el Hospital cura a tu gente y a la de tus aliados dentro de su radio, que se dibuja al seleccionarlo o al colocarlo. El Médico cura a las personas y el
+  Apolo a los robots; en reposo van solos al herido que tengan a diez celdas o menos. Dos curaciones a la vez no se suman. El puerto, el muelle
+  espacial y el aeropuerto también atienden a los barcos, naves y helicópteros aliados; los médicos, solo a los tuyos.
 
 **Punto de reunión.** En la ficha del edificio, pulsa «Punto de reunión» y luego el sitio en el mapa o en el minimapa; «Quitar» lo borra. La
 bandera del botón está verde si ya tiene uno. También vale sin botones: selecciona un edificio que entrene unidades y haz clic derecho en el suelo o
@@ -660,8 +768,9 @@ Disponibles desde la época **Cobre**. Cuestan piedra (el coste aparece arriba m
 - Las puertas **se abren solas** a tus unidades cuando se acercan. A los enemigos no les dejan pasar.
 - **Bloquear una puerta:** selecciónala, sin ciudadanos, y pulsa `M`. Bloqueada no deja pasar a nadie, tampoco a los tuyos. Solo se nota
   en su panel.
-- **Las murallas paran los tiros rectos** del enemigo y reciben el daño. Lo que tira por encima, como la catapulta o la artillería, pasa.
-  Las tuyas no estorban a tus tiradores.
+- **Las murallas paran los tiros rectos** del enemigo y reciben el daño. Los arqueros y lo que tira por encima, como la
+  catapulta o la artillería, pasan, pero con 1 de alcance menos. Si no llegan y les mandas atacar, se acercan; en reposo no se mueven.
+  Las tuyas y las de tus aliados no estorban a tus tiradores.
 - De los rivales, solo el de tipo **Defensiva** se rodea de murallas.
 - Los niveles siguientes (mejores murallas y puertas) salen en el árbol de investigación. Al terminar la investigación, las murallas, puertas y torres
   que ya
@@ -674,10 +783,11 @@ Disponibles desde la época **Cobre**. Cuestan piedra (el coste aparece arriba m
 - `G` levanta un **Aeropuerto** y `J` un **Antiaéreo**. El aeropuerto necesita terreno llano y libre.
 - Con un aeropuerto seleccionado, la tarjeta ofrece aviones (`1` a `9`, `0`).
 - Al mandarlos a un punto viran hacia él y, al llegar, dan vueltas a su alrededor. Los bombarderos hacen círculos más grandes.
+  Para dar la vuelta frenan un poco y giran cerrados, y apuntan por delante de lo que se mueve. Las mejoras de velocidad también los hacen virar antes.
 - Los aviones atacan **a pasadas**. Cuando se les acaba el combustible vuelven solos a repostar y repararse y siguen con su objetivo.
   Un clic derecho sobre tu aeropuerto los hace volver antes.
 - **Cazas:** atacan solo a lo que vuela. **Cazabombarderos:** atacan también a tierra. **Bombarderos:** atacan a tierra y mar, sobre todo edificios.
-- **Bombarderos atómicos:** el B-29 (Atómica II), el B-52 y el Titan. Cuestan 700 de oro y 700 de hierro. Su bomba alcanza mucho más
+- **Bombarderos atómicos:** el B-29 (Atómica II), el B-52 y el Titan. Al estallar, su bomba ciega un instante, levanta un hongo y deja el suelo quemado. Cuestan 700 de oro y 700 de hierro. Su bomba alcanza mucho más
   terreno y **daña también a los tuyos**, pero no a lo que vuela.
 - **Antiaéreo:** dispara solo a lo que vuela.
 - Caben **15 aviones por aeropuerto**. Si el aeropuerto cae, se pierden los que estén dentro.
@@ -701,7 +811,17 @@ Disponibles desde la época **Cobre**. Cuestan piedra (el coste aparece arriba m
   - Clic derecho en el mapa, sin tocar las casillas: el mismo punto para las tres clases (solo en el aeropuerto).
   - `B` selecciona todos sus aviones, los de dentro y los que vuelan.
   - Para guardarlos aunque haya punto de reunión, selecciónalos y haz clic derecho en la base: esos se quedan dentro.
-- **Combustible.** Un avión vuela 30 segundos. Se puede mejorar ([punto 19](#19-mejorar-las-unidades)): cada punto suma 4,5 segundos.
+- **Combustible.** Los aviones más modernos vuelan más tiempo. Además, se puede mejorar cada familia ([punto 19](#19-mejorar-las-unidades)): cada
+  punto suma un 15 %. Los helicópteros y las naves espaciales no gastan combustible.
+
+  | Época del avión | Vuela | Cada punto suma |
+  |---|---:|---:|
+  | Atómica I (Sopwith, Fokker, Gotha) | 30 s | 4,5 s |
+  | Atómica II (P-51, Spitfire, B-17, B-29) | 34 s | 5,1 s |
+  | Moderna (F-15, A-10, B-2, B-52) | 38 s | 5,7 s |
+  | Digital (Jackal, Talon, Wyvern, Titan) | 42 s | 6,3 s |
+  | Nano (Nebula, Phoenix) | 46 s | 6,9 s |
+
 - Helicópteros y globos se quedan quietos en el aire y no repostan.
 - **La pista es para uno cada vez.** Despegan y aterrizan de uno en uno, con un segundo y medio entre uno y otro. Los que vuelven dan vueltas
   sobre la base hasta que les toca, por orden de llegada, y bajar va antes que salir. Quien espera sin combustible no se estrella. Con
@@ -715,7 +835,7 @@ velocidad ni el combate. La estela de los submarinos es más tenue, y la de los 
 
 **Barcos.** Levanta un **Puerto** (`Ñ` o `;`) en la orilla y selecciónalo para entrenar:
 
-- **Pesquero:** clic derecho en un banco de peces. Lleva la comida al puerto más cercano.
+- **Pesquero:** clic derecho en un banco de peces: los verás nadar en círculos y saltar de vez en cuando. Lleva la comida al puerto más cercano.
 - **Helicópteros de transporte:** el Chinook (Atómica Moderna) y el Pegasus (Digital) salen del aeropuerto por 75 de oro y 75 de hierro. Llevan 10
   plazas, no tienen armas y se cargan y descargan como el transporte del mar, pero en cualquier tierra. Si los derriban, caen con todos.
 - **Transporte:** tiene 10, 12 o 14 plazas, según su mejora. Cada unidad ocupa las mismas que en la población: un soldado una, un jinete dos.
@@ -733,6 +853,12 @@ velocidad ni el combate. La estela de los submarinos es más tenue, y la de los 
   - Recarga en 15 segundos y nunca dispara por su cuenta. Si te lanzan uno, sale un aviso y un círculo rojo donde va a caer.
 - **Portaaviones** (300 de madera y 300 de oro, ocupa 2 de población): sale del astillero y lleva hasta 15 aviones.
   - Con él seleccionado, las cifras encargan aviones (60 de oro y 60 de hierro cada uno) y `B` pasa la selección a ellos.
+  - **Versiones B**: Corsair-B, F-14B y, con la expansión, Avenger-B. Cuestan un 10 % más y, en lugar de disparar, sueltan **tres bombas**
+    con daño en zona sobre tierra, edificios y barcos. Al gastarlas vuelven solos a cargar otras tres y siguen con su blanco. No atacan a lo que
+    vuela. Llevan una «B» en el retrato, y su ficha dice cuántas bombas les quedan. Van en la casilla de bombarderos del hangar.
+  - **Blindaje**: quita una parte de cada golpe, sea del arma que sea. El Enterprise empieza con un 15 %, el Nexus con un 25 % y el espacial
+    con un 15 %. Se mejora en su propia casilla del panel de mejoras.
+  - Ve cuatro veces más lejos que en los datos del juego, y el espacial, el doble. Los aviones ven un 60 % más; los helicópteros, igual que antes.
   - Tiene las mismas casillas de hangar que el aeropuerto, y se les pone punto de reunión igual.
   - Vuelven solos a repostar y repararse, aunque el barco se mueva. Clic derecho en el barco los hace volver antes.
   - Si se hunde, caen los que lleve a bordo. Los que estén en el aire buscan otro portaaviones con sitio o se estrellan.
@@ -740,13 +866,13 @@ velocidad ni el combate. La estela de los submarinos es más tenue, y la de los 
     cuatro huecos (cerrado al empezar, como el hangar). Haz clic en uno libre y
     elige qué montar; se puede repetir. Solo sirven a ese barco y las conserva al mejorarlo.
 
-    | Arma | Coste | Montaje | Ataca a |
-    |---|---|---|---|
-    | Cañón | 25 de oro y 75 de hierro | 15 s | Tierra, edificios y barcos |
-    | Cañón antiaéreo | 50 de oro y 50 de hierro | 15 s | Aviones y helicópteros |
-    | Lanzatorpedos | 50 de oro y 75 de hierro | 20 s | Barcos y submarinos descubiertos |
+    | Arma | Coste | Montaje | Alcance | Ataca a |
+    |---|---|---|---|---|
+    | Cañón | 25 de oro y 75 de hierro | 15 s | 14 | Tierra, edificios y barcos |
+    | Cañón antiaéreo | 50 de oro y 50 de hierro | 15 s | 12 | Aviones y helicópteros |
+    | Lanzatorpedos | 50 de oro y 75 de hierro | 20 s | 13 | Barcos y submarinos descubiertos |
 
-    Disparan solas, también en marcha, y son flojas: defienden, no sustituyen a la escolta. Clic derecho en un hueco lo vacía: a medio montar devuelve
+    Disparan solas, también en marcha. El cañón y el antiaéreo son para defenderse; los torpedos hacen mucho daño. Clic derecho en un hueco lo vacía: a medio montar devuelve
     el
     coste; ya montada, no.
 
@@ -796,8 +922,12 @@ levanta un muelle, cruza el vacío y desembarca si no puede llegar a pie.
 - **Armaduras:** cada unidad tiene armadura contra choque, flecha,
   punzante, bala y láser. La armadura se resta de cada golpe del tipo que corresponde, y siempre pasa al menos 1 punto.
   La fórmula es una suposición del proyecto, no confirmada con el juego original.
-- **Armas explosivas (artillería, bombarderos...):** dañan a todos los enemigos dentro de su radio,
-  nunca a los propios. La excepción son las armas nucleares, que dañan a todos.
+- **Daño en zona:** las armas que estallan dañan a todos los enemigos de alrededor, nunca a los propios. La excepción son las nucleares, que dañan
+  a todos. Cada arma tiene su radio y sale en la ficha: «Zona 1,7 a 2,6» es el golpe entero hasta 1,7 celdas y cada vez menos hasta 2,6.
+  - **Bombardeo** (catapultas, cañones, artillería, morteros, bombarderos y barcos de guerra): son las que llevan ese anillo de fuera.
+  - **Torres, elefantes, lanzallamas, helicópteros y robots:** solo el primer número. Las nucleares, también, pero es el mayor: 3,5.
+  - **Edificios:** les cuenta la pared más cercana, no el centro. Un tiro contra un edificio estalla en la pared que da a quien dispara, así que
+    también alcanza a quien esté pegado a ella y a los edificios vecinos.
 - **Comportamiento (`O`):** dice qué hacen tus unidades cuando están paradas y ven a un enemigo. Cámbialo con `O` o con la casilla de arriba a la
   derecha del panel (clic, la siguiente; clic derecho, la anterior). Al empezar son agresivas.
   - **Agresivo:** van a por él.
@@ -821,7 +951,9 @@ levanta un muelle, cruza el vacío y desembarca si no puede llegar a pie.
 - **Panel:** al seleccionar una unidad ves su vida, ataque, alcance, velocidad y las cinco protecciones. Con el ratón encima de una
   sale su explicación, y con un clic [se mejora](#19-mejorar-las-unidades).
 - **Quién gana:** pierde el bando que se queda **sin unidades y sin edificios donde entrenarlas**, o el que tuvo Capitolio
-  y **se queda sin ninguno**. Si el escenario no te da Capitolio, no pierdes por eso. Si la partida se gana con maravillas,
+  y **se queda sin ninguno y sin nada que lo sustituya**: un centro de ciudad, un puerto o un astillero terminados bastan para seguir jugando, y
+  vale igual para el rival. Con un centro de ciudad puedes volver a tener Capitolio poblándolo
+  ([punto 6](#6-ciudadanos-y-construcción)). Si el escenario no te da Capitolio, no pierdes por eso. Si la partida se gana con maravillas,
   gana quien las tiene en pie al acabar la cuenta atrás ([punto 25](#25-héroes-y-maravillas)).
 
 ## 15. Primera partida paso a paso
@@ -864,7 +996,7 @@ Lo que **ya funciona**: recolección con depósitos y límite de seis por fuente
 entrenamiento, épocas, investigación de un grupo de tecnologías, población y moral, murallas y puertas, aviones con
 combustible y aeropuerto, animaciones de cada oficio y de ataque, proyectiles, explosiones, andamios y escombros, niebla de guerra, puertos con pesca,
 transportes, barcos de guerra, portaaviones y comercio, templos con sacerdotes, profetas y calamidades, habilidades de los robots, diplomacia,
-multijugador en red local, civilizaciones, escenarios con todos sus jugadores, partidas guardadas, combate con las clases, armaduras y explosiones del
+multijugador en red local, civilizaciones, campañas con sus objetivos, diálogos y voces, escenarios con todos sus jugadores, partidas guardadas, combate con las clases, armaduras y explosiones del
 juego, y victoria y derrota.
 
 Lo que **todavía no se puede jugar** en esta versión:
@@ -872,7 +1004,8 @@ Lo que **todavía no se puede jugar** en esta versión:
 - **Sonido de ambiente** y los temas originales del juego, que están en otro formato. La música de fondo se pone con ficheros `.mp3`.
 - **Senderos**, un poder de civilización: aquí los árboles no cortan el paso y no tendría efecto. Los otros 22 funcionan ([punto
   20](#20-civilizaciones)).
-- Campañas con sus guiones.
+- De las campañas, 44 de las 55 misiones no se han jugado hasta el final: alguna podría tener un paso que no se pueda completar ([punto
+  26](#26-campañas)).
 - En el espacio faltan los meteoritos y las tecnologías que mejoran las naves, y el rival no pone torretas ni portaaviones espaciales.
 - El rival no usa la fortaleza, el teletransportador, la empalizada ni los helicópteros de transporte.
 - Mejorar varias unidades a la vez, y cambiar de sitio los puntos ya gastados ([punto 19](#19-mejorar-las-unidades)).
@@ -937,7 +1070,8 @@ son una misma familia, así que al evolucionar no pierdes los puntos.
 
 Cada mejora gasta un punto y sube un 15 % en casi todo y un 10 % la velocidad, siempre sobre el valor original. Los
 aviones tienen una casilla más, la del reloj: el **combustible**, que alarga su tiempo de vuelo. Cuesta la mitad de
-lo que cuesta la unidad seleccionada; la vida, el precio entero.
+lo que cuesta la unidad seleccionada; la vida, el precio entero. Los portaaviones tienen la del **blindaje**, en tanto por ciento: cada punto
+lo sube un 10 % de lo que traía.
 
 | | Equilibradas | Clásicas |
 |---|---|---|
@@ -1073,17 +1207,19 @@ elige la habilidad y haz clic donde la quieras; si están lejos, se acercan. El 
 |---|---|---|---:|---|---|
 | `Z` | Escudo | Apolo | 50 | uno de los tuyos | Para la mitad de cada golpe durante 45 segundos, hasta 2000 puntos. |
 | `X` | Pulso iónico | Apolo | 100 | un sitio | Los enemigos que haya reciben un 25 % más de daño durante 90 segundos. |
-| `C` | Salto temporal | Hades | 35 | una unidad | Desaparece y vuelve al mismo sitio a los 90 segundos. |
+| `C` | Salto temporal | Hades | 60 | una unidad | Desaparece y vuelve al mismo sitio a los 20 segundos. Después, durante 45 segundos nadie puede volver a mandarla. |
 | `V` | Teletransporte | Hades | 25 | tierra que ya conozcas | El Hades viaja en un instante, pero pierde la mitad de su vida. |
-| `G` | Nanovirus | Hades | 80 | un robot | Lo destruye poco a poco y se contagia a los de al lado. |
-| `B` | Resonador | Tempestad | 75 | un sitio | Daña a los enemigos que haya, más a los que más fuerte atacan. |
+| `G` | Nanovirus | Hades | 80 | un robot | Le quita vida durante 45 segundos y se contagia a los de al lado. |
+| `B` | Resonador | Tempestad | 75 | un sitio | Daña a los enemigos que haya, más a los que más fuerte atacan. Nunca les quita más de media vida. |
 | `N` | Tormenta de antimateria | Tempestad | 100 | un sitio | Daña a lo que vuela. Para moverla, haz clic en ella y luego donde quieras. |
 | `K` | Estallar | Furia | — | — | Estalla y daña a los enemigos y edificios de alrededor. También estalla cuando la destruyen. |
+
+**Si un Hades enemigo se lleva a una de tus unidades,** no la has perdido. Un aro azul marca dónde volverá, con los segundos que faltan.
 
 **El nanovirus y la tormenta dañan también a los tuyos y a tus aliados.** Los templos no protegen de ninguna de estas habilidades.
 
 **Poseidón.** No lanza nada. Hace tuyos los robots del enemigo: clic derecho sobre uno, con el poder lleno, y en 4 segundos cambia de bando (3 en la
-expansión). Además oculta a los tuyos que tenga cerca, menos los que vuelan: el enemigo solo los ve a 4 celdas o menos. A él sí se le ve.
+expansión). Tarda 50 segundos en recuperar el poder. Además oculta a los tuyos que tenga cerca, menos los que vuelan: el enemigo solo los ve a 4 celdas o menos. A él sí se le ve.
 
 **El rival** también los entrena y usa sus habilidades cuando sus oleadas encuentran enemigos.
 
@@ -1180,3 +1316,38 @@ a por ellas. En la línea de órdenes, `--maravillas-minutos N` (de 1 a 60) elig
 **Verlas en el mapa.** Todas las maravillas, de cualquier jugador y aunque haya niebla, se marcan en el minimapa con una estrella
 del color de su dueño, que parpadea mientras está en obras. Cuando otro jugador empieza o termina una, sale un aviso que dice
 quién, cuál y en qué parte del mapa («al noreste», «en el centro»…), y un recuadro amarillo parpadea en ese punto del minimapa.
+
+## 26. Campañas
+
+En el menú, **Campañas**. Eliges arriba la campaña (la de aprendizaje, griegos, ingleses, alemanes y rusos; con la expansión, Roma, el Pacífico y Asia)
+y, en la lista, la misión. Están todas abiertas: no hace falta superar una para jugar la siguiente.
+
+1. **Ver la misión** enseña su historia y sus instrucciones. **Escuchar** pone la voz que las lee.
+2. Elige la **dificultad**: fácil, media o difícil. Solo cambia lo que el guion de la misión tenga previsto; en muchas no se nota.
+3. **Empezar.**
+
+**Durante la misión:**
+
+| Tecla o clic | Qué hace |
+|---|---|
+| `F1` | Los objetivos, las pistas, la historia y los mensajes. La partida se detiene mientras los lees. También con el botón **Objetivos**, junto al de **Ejército** |
+| `Esc` | Salta la escena |
+| `Intro` | Escribe un mensaje, que usan muy pocas misiones, o un [truco](#trucos) |
+| Clic en algo de otro jugador | Lo elige. Así se habla con algunos personajes y se compra en algunos talleres |
+| `F5` / `F9` | Guarda / carga, como en cualquier partida |
+
+- **Ganar y perder** lo decide la misión. Perder el Capitolio, o destruir a todos los enemigos, no siempre la acaba: mira los objetivos.
+- **Lo que no ves no existe para la misión.** Muchos pasos esperan a que encuentres un sitio o una unidad, y tus aliados no te enseñan lo que ven.
+- **Vehículos**: los camiones, los coches y las torres de asedio con plazas llevan gente. Se sube con clic derecho, como en un barco. Quien va dentro no
+  se ve.
+- **Edificios y tecnologías**: solo tienes los que la misión te da. Pueden llegar más según avanzas.
+- La diplomacia y los tributos los lleva la misión: ahí no se abre su pantalla.
+
+**Al ganar**, la misión queda marcada como superada, con su dificultad, y puedes pasar a la siguiente. Se apunta en `campanas.txt`, en la carpeta de las
+partidas guardadas.
+
+**Sin menú**, `ee-play CAMPAÑA.ssa --assets data.ssa --mision N --dificultad facil|media|dificil` abre la misión N.
+
+**Hasta dónde se ha probado.** Se han ganado enteras once: las ocho de aprendizaje, las dos primeras griegas y la primera inglesa. Las demás empiezan y
+corren sin errores, pero no se han terminado. El rival no hace todo lo que le pide el guion, no hay lluvia ni nieve en las que cambia el tiempo, y faltan
+algunos efectos. La lista, misión a misión, está en [CAMPANAS.md](CAMPANAS.md#escenarios).

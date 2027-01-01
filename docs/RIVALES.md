@@ -12,6 +12,13 @@ Reglas que cumplen todas las piezas:
 - No tienen azar propio ni miran lo que su niebla no deja ver.
 - Pagan y esperan lo mismo que el jugador: dan las órdenes por las mismas funciones.
 
+## Dónde recolecta (`src/skirmish-ia.c`)
+
+- Mira los recursos a 48 celdas de la capital y a 16 de cada depósito. Si de alguno quedan menos de 60 plazas libres, sigue buscándolo: la madera,
+  doblando la distancia hasta que la encuentra; lo demás, por todo el mapa.
+- Los recursos están ordenados por casillas de 16×16 (`src/fuentes.c`), que también usan el leñador que busca otro árbol, los pesqueros y la
+  búsqueda de sitio para construir.
+
 ## Murallas (`src/ia-murallas.c`)
 
 Solo las levanta quien las lleva en su tipo (`murallas`): la Defensiva.
@@ -119,7 +126,7 @@ Los aviones crecen con la escala del límite de unidades, como los soldados.
   vuelven a su puerto.
 - El sitio del astillero lo busca cada 10 segundos.
 - El portaaviones se queda en casa y lleva cuatro aviones, que atacan como los cazabombarderos y salen por su cuenta
-  si hay tres listos.
+  si hay tres listos. La mitad son versiones B, que solo están listas con sus tres bombas. Mejora su blindaje si le sobra cuatro veces lo que cuesta.
 - No construye submarinos nucleares: su misil daña también a lo propio.
 
 ## Embarcar y recoger a la tropa (`src/ia-mar.c`)

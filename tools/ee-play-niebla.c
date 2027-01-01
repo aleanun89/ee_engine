@@ -2,6 +2,7 @@
 /* Niebla de guerra y misiles en ee-play. Lo que se ve lo decide la partida
  * (src/skirmish-niebla.c); aqui solo se dibuja. */
 #include "ee-play-niebla.h"
+#include "ee-play-nuclear.h"
 #include "ee-play-gpu.h"
 #include "ee/gpu.h"
 
@@ -476,7 +477,7 @@ void misil_pinta(const play_game *g, ee_framebuffer *fb)
 		const ee_sk_estallido *s = &m->estallidos[k];
 		float hace = (m->time - s->cuando) / DURA_ESTALLIDO;
 
-		if (hace < 0.0f || hace >= 1.0f || (s->equipo != mi_equipo &&
+		if (hace < 0.0f || hace >= 1.0f || (nuclear_es_misil(s) && nuclear_cuantos(g)) || (s->equipo != mi_equipo &&
 			ee_sk_seen(m, mi_equipo, s->x, s->y) != EE_A_LA_VISTA))
 			continue;
 		aro(g, fb, s->x, s->y, s->radio * (0.6f + 1.2f * hace), 0, hace < 0.4f ? 0xffc04au :

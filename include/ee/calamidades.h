@@ -40,6 +40,7 @@ typedef struct {
 	int suelo;             /* EE_CAL_TIERRA, EE_CAL_AGUA o los dos, si se apunta a un sitio */
 	float radio_min, radio; /* celdas del marco del juego */
 	int duracion_ms;       /* 0: la de los datos */
+	int coste;             /* 0: el de los datos */
 	int periodo_ms;        /* entre golpes */
 	int dano_min, dano_max;
 	int porcentaje;        /* 1: el dano es un tanto por ciento de la vida entera */
@@ -146,6 +147,7 @@ int ee_calamidades_puede(const ee_calamidades *c, const ee_cal_orden *o,
 int ee_calamidades_lanza(ee_calamidades *c, const ee_cal_orden *o, const ee_cal_blanco *b,
 		size_t n, const ee_zonas *z);
 float ee_calamidades_coste(const ee_calamidades *c, int tipo);
+float ee_calamidades_dura(const ee_calamidades *c, int tipo); /* en segundos */
 /* Lo que ocupa al apuntar, en la medida de quien llama. */
 float ee_calamidades_radio(const ee_calamidades *c, int tipo);
 

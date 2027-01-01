@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Barcos que no son de guerra: los transportes y los mercantes; ver ee/skirmish.h. */
+/* Los transportes, de mar, aire y, en las misiones, de tierra, y los mercantes; ver
+ * ee/skirmish.h. */
 #include "skirmish-interno.h"
 
 #include <math.h>
@@ -24,12 +25,18 @@ int ee_sk_aboard(const ee_sk_entity *e)
 	return e->a_bordo > 0 || e->ausente > 0.0f; /* el del salto en el tiempo tampoco esta */
 }
 
+/* Camiones, coches y torres de asedio. En las escaramuzas no llevan a nadie. */
+static int es_carro(const ee_sk_match *m, const ee_sk_entity *e)
+{
+	return m->guion && !e->building && !e->aire && !ee_sk_is_vessel(m, e);
+}
+
 int ee_sk_transport_slots(const ee_sk_match *m, const ee_sk_entity *e)
 {
 	const ee_economy_object *o = m && m->economy ? ee_economy_get(m->economy, e->type_id) : NULL;
 
 	/* las plazas de un portaaviones son las de sus aviones */
-	return o && !ee_sk_is_factory_ship(e) && (ee_sk_is_vessel(m, e) ||
+	return o && !ee_sk_is_factory_ship(e) && (ee_sk_is_vessel(m, e) || es_carro(m, e) ||
 		e->aire == EE_AIR_HOVER || (ee_sk_is_shelter(e) && !e->under_construction)) ?
 		(int)o->slots : 0;
 }
@@ -123,7 +130,7 @@ static int punto_de_encuentro(const ee_sk_match *m, const ee_sk_entity *e, const
 
 	*x = t->x;
 	*y = t->y;
-	if (!m->caminos || t->building)
+	if (!m->caminos || t->building || es_carro(m, t))
 		return 1;
 	zona = ee_paths_zone(m->caminos, clase, celda_en(m, e->x, e->y));
 	mar = t->aire ? 0 : ee_paths_zone(m->caminos, clase_de(m, t), celda_en(m, t->x, t->y));
@@ -167,7 +174,7 @@ int ee_sk_order_board(ee_sk_match *m, int team, const int *sel, size_t n, int tr
 	for (i = 0; i < n && caben > 0; i++) {
 		ee_sk_entity *e = quien_se_mueve(m, team, sel, i);
 
-		if (!e || !va_por_tierra(m, e) ||
+		if (!e || !va_por_tierra(m, e) || e->dentro > 0 || sel[i] == transporte ||
 			(ee_sk_ills(m, sel[i]) & (1u << EE_CAL_PESTE))) /* a los apestados no los suben */
 			continue;
 		plazas = plazas_de(m, e);
@@ -398,7 +405,7 @@ int ee_sk_order_unload(ee_sk_match *m, int team, const int *sel, size_t n, int a
 		}
 		e->goal_x = e->x;
 		e->goal_y = e->y;
-		if (m->caminos) {
+		if (m->caminos && !(aqui && es_carro(m, e))) {
 			/* la tierra que se pide, o la mas cercana, y el agua mas cercana a ella */
 			(void)la_mas_cercana(m, EE_ANDA_TIERRA + team, 0, RADIO_ORILLA, gx, gy, &gx, &gy);
 			if (e->aire) { /* va por el aire hasta la misma tierra */

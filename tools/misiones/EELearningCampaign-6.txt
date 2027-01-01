@@ -1,0 +1,16 @@
+# Sacerdotes y profetas: ocho conversos, un templo y un profeta que echa abajo el Senado.
+mision 6
+hasta d2
+convierte c1 c32 o11
+hasta d4
+mueve ciudadanos z10
+hasta d5
+construye c39 z10 ciudadanos
+hasta d6
+entrena c216 1
+hasta d8
+mueve c216 z13
+hasta d10
+calamidad c216 5 o33
+espera 10
+calamidad c216 0 o33 !o33

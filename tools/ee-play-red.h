@@ -106,7 +106,10 @@ void red_texto_falta(const struct play_menu *mn, char *destino, size_t n);
 
 /* Texto. `c` en latin-1 o EE_PLAY_TECLA_BORRA. 1 si la tecla era para el. */
 int red_escribe(char *texto, size_t caben, int c);
+/* Manda lo escrito a los demas o, a solas, lo apunta y mira si es un truco. */
 void red_dice(struct play_menu *mn);
+/* Al empezar otra partida a solas. */
+void red_olvida_charla(struct play_menu *mn);
 /* Los mensajes, quien falta y si esta parada, sobre la partida. */
 void red_pinta(const struct play_menu *mn, ee_framebuffer *fb);
 

@@ -1,0 +1,18 @@
+# Heroes y tecnicas de combate: Belisario, ya heroe, va solo contra los visigodos.
+mision 8
+pierde
+elige c22
+hasta d3 d8
+avanza soldados o10
+mata soldados o33
+hasta d9
+elige c22
+hasta d13
+mejora c22 5
+hasta d16
+mata soldados o34
+hasta d25
+mueve c22 z10
+mueve c296 z10
+mueve c277 z10
+mata c171 j3

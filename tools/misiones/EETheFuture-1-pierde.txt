@@ -1,0 +1,26 @@
+# El Cocodrilo: Pyotr y Grigor salen de Voronezh en el coche y en el camion de patatas; en Volgogrado, sin defensas,
+# pierden. Lo de dentro del camion no lo ven ni las patrullas ni la puerta.
+mision 1
+pierde
+hasta d1
+sube c32 c397
+espera 8
+sube c409 c397
+espera 8
+mueve c397 25,69
+hasta d9
+espera 2
+baja c397 26,67
+espera 5
+sube c32 c215
+espera 8
+sube c409 c215
+espera 8
+mueve c215 z9
+hasta d18
+espera 40
+mueve c215 z17
+espera 15
+baja c215 z17
+hasta d22
+# sin levantar defensas, Voronezh llega y mata a Grigor

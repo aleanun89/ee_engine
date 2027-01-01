@@ -47,8 +47,8 @@ static const struct {
 	{ "Escudo", "", "Para la mitad de cada golpe durante 45 s, hasta 2000 puntos" },
 	{ "Pulso i\xf3nico", "\xa1Un pulso i\xf3nico debilita a los tuyos!",
 		"Los enemigos de alrededor reciben un 25 % m\xe1s de da\xf1o durante 90 s" },
-	{ "Salto temporal", "\xa1Han mandado a uno de los tuyos a otro tiempo!",
-		"La unidad desaparece y vuelve al cabo de 90 s" },
+	{ "Salto temporal", "\xa1Un Hades manda a uno de los tuyos a otra \xe9poca! Vuelve en 20 s",
+		"La unidad desaparece del mapa y vuelve al cabo de 20 s" },
 	{ "Teletransporte", "", "El Hades viaja en un instante, pero pierde la mitad de su vida" },
 	{ "Resonador", "\xa1Un resonador golpea a los tuyos!",
 		"Da\xf1" "a a los enemigos de alrededor, m\xe1s cuanto m\xe1s fuerte atacan" },
@@ -456,6 +456,32 @@ int religion_linea_robots(const ee_sk_entity *e, char *buf, size_t n)
 
 /* ------------------------------------------------------------------- avisos */
 
+/* Donde ha de volver cada una de las propias, y en cuanto. */
+void religion_pinta_ausentes(const play_game *g, ee_framebuffer *fb)
+{
+	const ee_sk_match *m = &g->skirmish;
+	hud_geo geo;
+	size_t i;
+
+	if (!g->has_religion || !hud_geometria(g, fb->width, fb->height, &geo))
+		return;
+	for (i = 0; i < m->n_entities; i++) {
+		const ee_sk_entity *e = &m->entities[i];
+		int x, y, alto = hud_menor(&geo);
+		char texto[16];
+
+		if (!e->alive || e->team != mi_equipo || !(e->ausente > 0.0f) || e->marcas)
+			continue;
+		proyecta_xy(g, e->x, e->y, altura_xy(&g->terrain, e->x, e->y), fb->width, fb->height, &x, &y);
+		if (x < 0 || y < 0 || x >= fb->width || y >= fb->height)
+			continue;
+		aro_terreno(g, fb, e->x, e->y, 0.6f, 14, 200, 0x9fd0ffu, 255);
+		snprintf(texto, sizeof texto, "%d s", (int)e->ausente + 1);
+		(void)hud_texto(fb, x - hud_ancho_texto(texto, alto, 1) / 2, y - alto / 2, alto, 1, 0xffffffu,
+			texto);
+	}
+}
+
 /* Si la ha lanzado alguien del jugador: sigue donde la lanzo. */
 static int es_mia(const ee_sk_match *m, const ee_cal_suceso *s)
 {
@@ -515,9 +541,9 @@ int religion_vigila(play_game *g)
 	for (; visto.convertidos != n; visto.convertidos++) {
 		const ee_sk_convertido *v = &lista[visto.convertidos % EE_SK_CONVERTIDOS];
 
-		if (v->de != 0 && v->a != 0)
+		if (v->de != mi_equipo && v->a != mi_equipo)
 			continue;
-		escribe(g, v->de == 0, v->de == 0 ? "Han convertido a uno de los tuyos: %s" :
+		escribe(g, v->de == mi_equipo, v->de == mi_equipo ? "Han convertido a uno de los tuyos: %s" :
 			"Se une a ti: %s", hud_nombre_objeto(m, v->tipo));
 		escrito = 1;
 	}

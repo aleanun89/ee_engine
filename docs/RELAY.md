@@ -218,7 +218,7 @@ node relay/pruebas/extremo.mjs data.ssa build/ee-red build32/ee-red       # con 
 MIDE=4 node relay/pruebas/extremo.mjs data.ssa build/ee-red               # la tabla de arriba
 ```
 
-Los dos primeros van también en `make verifica` si hay `node`. `relay/propio/entorno.mjs` hace las piezas de Cloudflare que se usan, para el relay propio y para
+Los dos primeros van también en `make verifica` si hay `node` 20 o posterior (con `NODE=ruta` se elige cuál); si no, avisa y se los salta. `relay/propio/entorno.mjs` hace las piezas de Cloudflare que se usan, para el relay propio y para
 `relay/pruebas/simulador.mjs`; con `--hiberna` olvida la memoria de los objetos antes de
 cada mensaje, y con `--trocea` parte los mensajes por donde sea.
 

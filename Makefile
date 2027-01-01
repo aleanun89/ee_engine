@@ -40,17 +40,18 @@ CORE_SRC := $(wildcard src/*.c)
 CORE_OBJ := $(patsubst src/%.c,$(BUILD)/%.o,$(CORE_SRC))
 HEADERS := $(wildcard include/ee/*.h) $(wildcard src/*.h) $(wildcard tools/*.h)
 TOOLS := ee-inspect ee-tex ee-model ee-view ee-scn ee-play ee-gles ee-mapa ee-reglas ee-alianzas ee-guardado \
-	ee-sonidos ee-civ ee-religion ee-red
+	ee-sonidos ee-civ ee-religion ee-red ee-guion
 # ee-play esta repartido en varios ficheros (interfaz comun en tools/ee-play.h).
 PLAY_SRC := ee-play ee-play-modelos ee-play-hud ee-play-terreno ee-play-escena \
 	ee-play-miniaturas ee-play-menu ee-play-pruebas ee-play-mar ee-play-pruebas-mar \
 	ee-play-pruebas-colas ee-play-pruebas-mejoras \
 	ee-play-efectos ee-play-pruebas-animaciones \
 	ee-play-niebla ee-play-pruebas-niebla ee-play-sonido ee-play-musica ee-play-partidas ee-play-translucidos \
-	ee-play-civs ee-play-pruebas-civs ee-play-diplomacia ee-play-red ee-play-pruebas-red \
+	ee-play-civs ee-play-zonas ee-play-pruebas-civs ee-play-diplomacia ee-play-red ee-play-pruebas-red \
 	ee-play-poderes ee-play-pruebas-poderes ee-play-tecnologias ee-play-banco ee-play-gpu \
 	ee-play-religion ee-play-pruebas-religion ee-play-navega ee-play-pruebas-espacio ee-play-maravillas \
-	ee-play-pruebas-maravillas ee-play-tactil
+	ee-play-pruebas-maravillas ee-play-tactil ee-play-ejercito ee-play-pruebas-ejercito \
+	ee-play-campana ee-play-misiones ee-play-pruebas-campana ee-play-nuclear ee-play-trucos ee-play-punteros
 PLAY_OBJ := $(patsubst %,$(BUILD)/%.o,$(PLAY_SRC))
 PLAY_OBJ32 := $(patsubst %,$(BUILD)32/%.o,$(PLAY_SRC))
 BINS := $(addprefix $(BUILD)/,$(TOOLS))
@@ -100,6 +101,9 @@ $(BUILD)/ee-religion: $(BUILD)/ee-religion.o $(CORE_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ -lm $(HILOS) $(GLES_LIBS)
 
 $(BUILD)/ee-red: $(BUILD)/ee-red.o $(CORE_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ -lm $(HILOS) $(GLES_LIBS)
+
+$(BUILD)/ee-guion: $(BUILD)/ee-guion.o $(BUILD)/ee-guion-juega.o $(BUILD)/ee-guion-pruebas.o $(CORE_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ -lm $(HILOS) $(GLES_LIBS)
 
 $(BUILD)/ee-play: $(PLAY_OBJ) $(CORE_OBJ)
@@ -165,6 +169,9 @@ $(BUILD)32/ee-religion: $(BUILD)32/ee-religion.o $(CORE_OBJ32)
 	$(CC) -m32 $(LDFLAGS) -o $@ $^ -lm $(HILOS) $(GLES_LIBS)
 
 $(BUILD)32/ee-red: $(BUILD)32/ee-red.o $(CORE_OBJ32)
+	$(CC) -m32 $(LDFLAGS) -o $@ $^ -lm $(HILOS) $(GLES_LIBS)
+
+$(BUILD)32/ee-guion: $(BUILD)32/ee-guion.o $(BUILD)32/ee-guion-juega.o $(BUILD)32/ee-guion-pruebas.o $(CORE_OBJ32)
 	$(CC) -m32 $(LDFLAGS) -o $@ $^ -lm $(HILOS) $(GLES_LIBS)
 
 $(BUILD)32/ee-play: $(PLAY_OBJ32) $(CORE_OBJ32)

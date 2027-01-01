@@ -10,12 +10,12 @@
 
 static const ee_sk_arma armas[EE_SK_ARMAS] = {
 	[EE_SK_ARMA_CANON] = { .objeto = 119, .coste = { [EE_RESOURCE_GOLD] = 25, [EE_RESOURCE_IRON] = 75 },
-		.tiempo = 15.0f, .ataque = 14.0f, .alcance = 5.6f, .cadencia = 4.0f },
+		.tiempo = 15.0f, .ataque = 14.0f, .alcance = 9.9f, .cadencia = 4.0f },
 	[EE_SK_ARMA_ANTIAEREO] = { .objeto = 163, .coste = { [EE_RESOURCE_GOLD] = 50,
-		[EE_RESOURCE_IRON] = 50 }, .tiempo = 15.0f, .ataque = 18.0f, .alcance = 5.6f,
+		[EE_RESOURCE_IRON] = 50 }, .tiempo = 15.0f, .ataque = 18.0f, .alcance = 8.5f,
 		.cadencia = 2.0f },
 	[EE_SK_ARMA_TORPEDOS] = { .objeto = 250, .coste = { [EE_RESOURCE_GOLD] = 50,
-		[EE_RESOURCE_IRON] = 75 }, .tiempo = 20.0f, .ataque = 16.0f, .alcance = 4.9f,
+		[EE_RESOURCE_IRON] = 75 }, .tiempo = 20.0f, .ataque = 56.0f, .alcance = 9.2f,
 		.cadencia = 6.0f }
 };
 

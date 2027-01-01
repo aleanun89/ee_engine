@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include "ee/alianzas.h"
+#include "ee/aviones-b.h"
 #include "ee/caracter-ia.h"
 #include "ee/comercio.h"
 #include "ee/economy.h"
@@ -234,6 +235,10 @@ enum {
 /* Lado de una celda del marco del juego medido en la rejilla del mapa, que esta
  * girada 45 grados respecto a el: 1/raiz(2). */
 #define EE_SK_CELDA_JUEGO 0.70710678f
+/* Segundos que vuela de mas un avion por cada epoca desde los primeros. Propio: en los datos
+ * todos vuelan 30. */
+#define EE_SK_VUELO_POR_EPOCA 4.0f
+#define EE_SK_EPOCA_AVIONES 9 /* la primera con aviones, desde 0 */
 /* Unidades en todo el mapa. El juego deja elegir 100, 250, 500 u 800; cual trae
  * puesto no se sabe. */
 #define EE_SK_UNIT_LIMIT_MAX 9000
@@ -261,14 +266,16 @@ enum {
 	EE_SK_OBRA_SIN_ORILLA,     /* el puerto va en el agua, pegado a tierra */
 	EE_SK_OBRA_SIN_EXPLORAR,   /* el equipo no ha visto nunca ese sitio */
 	EE_SK_OBRA_NO_SE_VE,       /* lo ocupa algo que el equipo no ve */
-	EE_SK_OBRA_SIN_BORDE       /* el muelle y la torreta van en el espacio, pegados a tierra */
+	EE_SK_OBRA_SIN_BORDE,      /* el muelle y la torreta van en el espacio, pegados a tierra */
+	EE_SK_OBRA_SOBRE_RISCO
 };
 
 /* Que hay en un punto del mapa, para saber quien pasa. */
 enum {
 	EE_SK_SUELO_TIERRA = 0,
 	EE_SK_SUELO_AGUA,
-	EE_SK_SUELO_ESPACIO
+	EE_SK_SUELO_ESPACIO,
+	EE_SK_SUELO_RISCO /* tierra tan empinada que no se sube ni se construye */
 };
 
 enum {
@@ -319,6 +326,16 @@ typedef struct {
 	             * ponen los escenarios */
 } ee_sk_rule;
 
+/* Lo que el guion de una mision ha hecho con una entidad. Sin guion, ninguna. */
+enum {
+	EE_SK_MARCA_CONGELADA = 1, /* ni obedece, ni se mueve, ni recibe dano */
+	EE_SK_MARCA_FUERA = 2,     /* esta fuera del mapa: tambien `ausente` */
+	EE_SK_MARCA_HOSTIL = 4,    /* animal que ataca, y al que se ataca sin mandarlo */
+	EE_SK_MARCA_QUIETA = 8,    /* no hace nada por su cuenta */
+	EE_SK_MARCA_DEL_GUION = 16, /* los jugadores automaticos no le dan ordenes */
+	EE_SK_MARCA_ADORNO = 32    /* bandera, bengala o marcador: ni se elige ni se ataca */
+};
+
 typedef struct {
 	uint32_t type_id;
 	int team;
@@ -368,6 +385,7 @@ typedef struct {
 	int base;           /* su aeropuerto, -1 si nunca ha tenido o EE_SK_BASE_PERDIDA */
 	int pendiente;      /* objetivo al que vuelve despues de repostar, o -1 */
 	int puesto;         /* 0..EE_SK_HANGAR-1 en su base */
+	int bombas;         /* las que le quedan a un avion B (ee/aviones-b.h) */
 	/* Recolectores: lo que llevan encima, de que recurso, y si van al deposito */
 	float carga;
 	uint32_t carga_tipo;
@@ -448,6 +466,10 @@ typedef struct {
 	int arma_blanco[EE_SK_HUECOS];
 	int escolta;       /* con EE_SK_MODO_ESCOLTA, a quien, mas 1 */
 	int marcha_puesto; /* y su numero entre los que escoltan o exploran con el */
+	/* Con guion (ee/skirmish-guion.h): EE_SK_MARCA_*, y su ficha, mas 1 */
+	unsigned marcas;
+	int ficha;
+	float sin_salto; /* segundos que no se le puede mandar a otra epoca (docs/ROBOTS.md) */
 } ee_sk_entity;
 
 /* Alguien que ha cambiado de dueno. */
@@ -472,8 +494,9 @@ typedef struct {
 	int dueno; /* el equipo de la granja, el unico que saca algo de ella; -1 en las del mapa */
 } ee_sk_source;
 
-/* Donde y cuando ha caido un misil. */
+/* Donde y cuando ha caido un misil o se ha inmolado una Furia, que se conoce por su radio. */
 #define EE_SK_ESTALLIDOS 8
+#define EE_SK_FURIA_RADIO (3.0f * EE_SK_CELDA_JUEGO) /* propio; a los edificios tambien les llega */
 typedef struct {
 	float x, y, radio, cuando;
 	int equipo; /* de quien era */
@@ -534,10 +557,12 @@ typedef struct {
 	/* Lo que se esta entrenando, por orden del indice del edificio; caben max_colas. */
 	ee_sk_cola *colas;
 	size_t n_colas, max_colas;
+	/* Su capitolio o, si lo ha perdido, el centro de ciudad, el puerto o el astillero que
+	 * hace de el; -1 si nada. */
 	int capital[EE_SK_TEAMS];
 	/* 1 si el equipo ha llegado a tener capital. Un equipo que el escenario
 	 * deja sin capital (el jugador 1 de algunos mapas de tutorial) solo pierde
-	 * cuando se queda sin unidades; el que la tuvo y la pierde, pierde. */
+	 * cuando se queda sin unidades; el que la tuvo pierde cuando no le queda ninguna. */
 	int tuvo_capital[EE_SK_TEAMS];
 	/* 1 si ha tenido unidades o donde entrenarlas: sin ellas pierde. El que en el
 	 * escenario solo tiene edificios pierde cuando no le queda ninguno. */
@@ -585,6 +610,7 @@ typedef struct {
 	struct ee_paths *caminos; /* por donde se pasa; NULL si aun no se ha mirado */
 	unsigned caminos_version;
 	struct ee_sk_indice *indice; /* quien hay cerca, durante ee_sk_update */
+	struct ee_sk_fuentes *fuentes; /* los recursos por zonas (src/fuentes.c) */
 	ee_sigilo_db sigilo;         /* quien se oculta y que misil lanza cada uno */
 	struct ee_sk_niebla *niebla; /* lo que ve cada equipo, o NULL si se ve todo */
 	ee_misiles misiles;          /* los que estan en el aire */
@@ -614,6 +640,7 @@ typedef struct {
 	int maravillas_gana;
 	unsigned reglas_extra; /* un bit por EE_SK_REGLA_*; 0, las del juego */
 	int maravillas_minutos; /* cuanto dura la cuenta; 0, EE_SK_MARAVILLAS_MINUTOS */
+	struct ee_sk_guion *guion; /* el de una mision de campana, o NULL: ee/skirmish-guion.h */
 } ee_sk_match;
 
 /* ---- Reglas extra: no son del juego original y van apagadas (src/skirmish-armas.c) ---- */
@@ -656,6 +683,21 @@ float ee_sk_gather_rate(const ee_sk_match *m, int team, uint32_t type_id, uint32
 /* Las estadisticas con lo que ha investigado y mejorado el equipo. */
 void ee_sk_stats_team(const ee_sk_match *m, int team, uint32_t type_id, int building,
 		ee_sk_stats *out);
+/* Lo que alcanza el estallido de un arma, en celdas del marco del juego: el golpe entero hasta
+ * `entero` y, de ahi a `borde`, cada vez menos. Los dos radios son iguales si no es un arma de
+ * bombardeo. */
+typedef struct {
+	float entero, borde;
+} ee_sk_zona;
+/* El radio sale de los datos, y las armas de bombardeo llegan hasta estas veces mas. */
+#define EE_SK_ZONA_BORDE 1.5f
+/* Las de bombardeo: las que estallan con al menos este radio y tiran desde al menos esta
+ * distancia, menos los helicopteros, los robots y las atomicas. */
+#define EE_SK_ZONA_RADIO 0.5f
+#define EE_SK_ZONA_ALCANCE 4.0f
+#define EE_SK_ZONA_SILO 50.0f /* de mas lejos solo tiran las bases de misiles, que son atomicas */
+/* 1 si da en zona. Con lo que suma la civilizacion del equipo. */
+int ee_sk_area(const ee_sk_match *m, int team, uint32_t type_id, ee_sk_zona *out);
 /* 1 si el objeto cura a los suyos: cuantos puntos por segundo, hasta que distancia (de
  * su borde si es un edificio, en celdas del marco del juego), a que conjunto de
  * dbunitset.dat y si atiende a uno solo cada vez. */
@@ -773,6 +815,9 @@ int ee_sk_trains(const ee_sk_match *m, uint32_t building_id, uint32_t unit_id);
 
 /* 1 si es un portaaviones de los del mar, con su hangar. */
 int ee_sk_is_carrier(const ee_sk_entity *e);
+/* La parte de cada golpe que para el blindaje de un portaaviones del equipo, de 0 a
+ * EE_BLINDAJE_TOPE; 0 en lo demas. */
+float ee_sk_plating(const ee_sk_match *m, int team, uint32_t type_id);
 /* 1 si es una unidad que fabrica otras: un portaaviones, tambien el espacial, que no tiene
  * hangar porque sus cazas se quedan en el aire. */
 int ee_sk_is_factory_ship(const ee_sk_entity *e);
@@ -995,6 +1040,10 @@ void ee_sk_order_attack(ee_sk_match *m, int team, const int *sel, size_t n, int 
 
 /* Ciudadanos que aun caben en el edificio `index`, terminado, o 0. */
 int ee_sk_populate_room(const ee_sk_match *m, int index);
+
+/* 1 si el equipo puede levantar ahora un capitolio con sus ciudadanos. Solo pasa en las misiones
+ * de campana: si el guion no se lo ha quitado y no tiene ni capitolio ni centro de ciudad. */
+int ee_sk_can_found(const ee_sk_match *m, int team);
 /* Manda a los ciudadanos seleccionados a poblar un edificio propio: se quedan dentro
  * para siempre y dejan de contar como poblacion. Lleno, un asentamiento pasa a centro
  * de ciudad y un centro de ciudad, a capitolio. Devuelve cuantos van. */
@@ -1042,6 +1091,12 @@ int ee_sk_remembers(const ee_sk_match *m, int team, const ee_sk_entity *o);
  * multiplicador en dbfamily.dat no es 0. A un avion guardado en su aeropuerto no se le puede
  * atacar. */
 int ee_sk_can_hit(const ee_sk_match *m, const ee_sk_entity *e, const ee_sk_entity *o);
+/* Por cuanto multiplica `a` su golpe contra `b`: lo de los datos, con el tope de la Tempestad. */
+float ee_sk_attack_factor(const ee_economy_db *db, const ee_economy_object *a,
+		const ee_economy_object *b);
+/* La muralla enemiga que se lleva el tiro recto de `quien` contra `objetivo`, o -1 si le llega.
+ * No cambia la partida; `m` no es const porque usa su lista de trabajo. */
+int ee_sk_wall_between(ee_sk_match *m, int quien, int objetivo);
 /* A que puede atacar un objeto de ese tipo, segun dbfamily.dat. 0 si no ataca. */
 enum {
 	EE_SK_A_TIERRA = 1,
@@ -1186,6 +1241,11 @@ int ee_sk_is_prophet(const ee_sk_match *m, uint32_t type_id); /* 1 si lanza cala
 unsigned ee_sk_casts(const ee_sk_match *m, uint32_t type_id);
 /* Robots (docs/ROBOTS.md). Con la religion, que lleva el poder y la tabla de calamidades: sin
  * ella no hay Hades ni Poseidon, y los demas no tienen habilidades. */
+/* Lo mas que multiplica su golpe la Tempestad. Propio: en los datos pega doce veces a la
+ * infanteria, y ningun otro robot pasa de 2,2. Y la parte de su ritmo a la que se recarga el
+ * Poseidon, que convierte robots. */
+#define EE_SK_TEMPESTAD_VECES 3.0f
+#define EE_SK_POSEIDON_RECARGA 0.5f
 #define EE_SK_APOLO_ID 230u
 #define EE_SK_TEMPESTAD_ID 267u
 #define EE_SK_POSEIDON_ID 298u
@@ -1236,6 +1296,8 @@ int ee_sk_set_stealth(ee_sk_match *m, ee_ssa *datos);
 /* Elige EE_SK_MAPA_*. Al empezar, con las entidades ya puestas y despues de ee_sk_reset. */
 void ee_sk_set_fog(ee_sk_match *m, int modo);
 int ee_sk_fog(const ee_sk_match *m);
+/* Da por explorado todo el mapa a ese equipo. */
+void ee_sk_reveal(ee_sk_match *m, int team);
 /* 1 si hay zonas que no se ven: EE_SK_MAPA_EXPLORADO o _POR_EXPLORAR. */
 int ee_sk_has_fog(const ee_sk_match *m);
 /* La rejilla de lo que se ve, o NULL, y los recuerdos, o NULL. */
@@ -1245,6 +1307,9 @@ const ee_recuerdos *ee_sk_memories(const ee_sk_match *m);
 int ee_sk_seen(const ee_sk_match *m, int team, float x, float y);
 /* Hasta donde ve, desde su centro y en celdas de la rejilla, con lo que ha investigado. */
 float ee_sk_sight(const ee_sk_match *m, int team, uint32_t type_id, int building);
+/* Lo mismo sin lo que se les ha ampliado a aviones y portaaviones: con ello cuentan los guiones de
+ * las misiones. */
+float ee_sk_sight_data(const ee_sk_match *m, int team, uint32_t type_id, int building);
 /* Hasta donde descubre a los sumergidos, o 0. */
 float ee_sk_sonar(const ee_sk_match *m, int team, uint32_t type_id);
 
@@ -1294,7 +1359,7 @@ void ee_sk_footprint_corners(const ee_sk_footprint *h, float esquinas[4][2]);
 int ee_sk_farm_site(const ee_sk_match *m, int team, float *x, float *y);
 void ee_sk_snap_site(const ee_sk_match *m, uint32_t type_id, float *x, float *y);
 /* Si el sitio esta libre para la huella: EE_SK_OBRA_OK, _FUERA_DEL_MAPA,
- * _SOBRE_AGUA, _SOBRE_ESPACIO, _SOBRE_EDIFICIO o _SOBRE_RECURSO. No mira epoca ni recursos. `estorbo`, si no
+ * _SOBRE_AGUA, _SOBRE_ESPACIO, _SOBRE_RISCO, _SOBRE_EDIFICIO o _SOBRE_RECURSO. No mira epoca ni recursos. `estorbo`, si no
  * es NULL, recibe la entidad o la fuente que lo impide, o -1. */
 int ee_sk_site_state(const ee_sk_match *m, const ee_sk_footprint *h, int *estorbo);
 /* Busca, desde (x, y) hacia fuera, el sitio libre mas cercano para `type_id`

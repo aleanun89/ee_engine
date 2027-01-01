@@ -18,6 +18,7 @@
 #include "ee/render.h"
 #include "ee/scn.h"
 #include "ee/skirmish.h"
+#include "ee/sombras.h"
 #include "ee/ssa.h"
 #include "ee/techtree.h"
 #include "ee/terrain.h"
@@ -48,7 +49,7 @@
 #define EE_PLAY_TRI_BUDGET 500000
 #define EE_PLAY_TRI_GPU 8000000
 /* Tope de instancias del bloque mundo que se guardan para dibujar. */
-#define EE_PLAY_MAX_OBJECTS 100000
+#define EE_PLAY_MAX_OBJECTS EE_SCN_MAX_OBJETOS
 /* Tamano en pantalla (en pixeles) por debajo del cual no se dibuja el modelo. */
 #define EE_PLAY_MIN_MODEL_PX 1.5f
 /* Escala del Capitolio en celdas por unidad de modelo: su campo +232 de
@@ -105,9 +106,15 @@ typedef struct {
 	float radius;        /* radio de la caja, en unidades de modelo */
 	float boca[3];       /* de donde sale su disparo, si con_boca */
 	int con_boca;
+	float giro[EE_PLAY_MAX_NODES]; /* grados por segundo de cada pieza; casi todas, 0 */
+	int parcela;         /* 1: una granja, a ras de suelo */
+	int banco;           /* 1: un banco de peces, que nadan y saltan */
 	int por_origen;      /* 1: se coloca por su origen y no por el centro */
 	int state;           /* 0 sin cargar, 1 listo, -1 no disponible */
 } play_model;
+
+/* La mision de campana en curso (ee-play-campana.h). */
+typedef struct play_campana play_campana;
 
 /* Camara y matrices del fotograma, para proyectar sin recalcularlas. */
 typedef struct {
@@ -127,6 +134,7 @@ typedef struct {
 	size_t n_resources;
 	play_object *objects;
 	size_t n_objects;
+	struct play_zonas *zonas; /* `objects` por zonas, de ee-play-zonas.c */
 	/* Modelos del mapa: un play_model por graphic_id, cargados la primera vez
 	 * que se necesitan. */
 	ee_ssa assets, also;
@@ -206,6 +214,10 @@ typedef struct {
 	int modo_marcha; /* EE_SK_MODO_ATACA o _PATRULLA: el siguiente clic dice hasta donde */
 	int modo_poblar; /* 1: el siguiente clic elige el edificio que se puebla */
 	int modo_investigacion;     /* 1 si el panel de investigacion esta abierto */
+	int modo_ejercito;          /* 1 si la vista del ejercito esta abierta */
+	int ejercito_vista, ejercito_clase, ejercito_pagina; /* que ensena: EJ_* */
+	int ejercito_clic;          /* donde fue el ultimo clic y cuando, para el doble */
+	unsigned ejercito_ms;
 	int investigacion_pagina;   /* pagina que se muestra del panel */
 	int investigacion_grupo;    /* y su pestana, TEC_* */
 	int tarjeta_pagina;         /* pagina de la tarjeta de ordenes */
@@ -225,6 +237,8 @@ typedef struct {
 	unsigned clic_ms;           /* cuando y sobre quien fue el ultimo clic */
 	int clic_en;                /* entidad, o -1 */
 	int recurso_en;             /* fuente del mapa elegida con un clic, o -1: recurso_elegido */
+	int ajeno_en;               /* entidad de otro jugador elegida con un clic, o -1: ajeno_elegido */
+	uint32_t ajeno_tipo;
 	int parado_en;              /* ultimo ciudadano parado que se enseno, o -1 */
 	int edificio_en;            /* ultimo edificio elegido en la tarjeta, o -1, y cuando */
 	unsigned edificio_ms;
@@ -243,6 +257,7 @@ typedef struct {
 	int banco, banco_unidades; /* --banco: fotogramas que se miden; 0 no */
 	const char *con_captura; /* --con */
 	int arrastra_captura, arrastra_x, arrastra_y; /* --arrastra */
+	int estallido_captura; /* decimas de segundo que lleva el hongo nuclear en la captura; 0, no hay */
 	int seleccion_captura; /* entidad del equipo 0 que se selecciona al capturar */
 	/* Partida en red (ee-play-red.c): el jugador de la pantalla es mi_equipo y los demas pueden ser
 	 * personas. `en_red` se queda a 1 si se corta la conexion y se sigue contra el ordenador;
@@ -254,6 +269,10 @@ typedef struct {
 	int color_red[EE_SK_TEAMS];                /* de la sala: cual de la paleta */
 	char nombre_red[EE_SK_TEAMS][EE_RED_NOMBRE]; /* de las personas; latin-1 */
 	char dip_nota[160]; /* lo que ha pasado con una orden de diplomacia, para su pantalla */
+	/* Una mision de campana, con su guion: `mision` se pone antes de cargar la partida */
+	int mision, dificultad;     /* 0 facil, 1 media y 2 dificil */
+	const char *mision_archivo; /* el .ssa del que sale, por sus voces; o NULL */
+	play_campana *campana;      /* NULL en las demas partidas */
 	ee_sk_match skirmish;
 } play_game;
 
@@ -303,6 +322,7 @@ enum { BORDES_NO = 0, BORDES_LENTO, BORDES_NORMAL, BORDES_RAPIDO, BORDES_MODOS }
 int bordes_modo(void);
 void bordes_pide(int modo);
 void bordes_camara(play_game *g, float dt, int w, int h);
+void bordes_fuera(play_game *g, float dt, int mx, int my, int w, int h);
 #define EE_HUD_INV_FILAS 9 /* tecnologias por pagina (teclas 1-9) */
 #define HUD_ACENTO 0xf5b84bu /* color de acento: seleccion, avance y elegido */
 
@@ -358,6 +378,8 @@ enum {
 #define EE_PLAY_TECLA_F9 265
 #define EE_PLAY_TECLA_F6 266
 #define EE_PLAY_TECLA_F7 267
+#define EE_PLAY_TECLA_F4 268
+#define EE_PLAY_TECLA_F1 269
 #define EE_PLAY_TECLA_BORRA 8 /* el codigo que le da SDL */
 #define EE_PLAY_TECLA_SUPR 127 /* el codigo que le da SDL */
 /* Se suma a la tecla si va con Ctrl. */
@@ -443,6 +465,17 @@ int prepara_terreno_texturas(play_game *g);
 void libera_terreno_texturas(play_game *g);
 void pinta_terreno(play_game *g, ee_framebuffer *fb, const ee_camera *cam);
 
+/* ee-play-zonas.c */
+typedef struct play_zonas play_zonas;
+void zonas_prepara(play_game *g);
+void zonas_libera(play_game *g);
+/* El mayor radio de los modelos de los objetos del mapa; carga los que falten. */
+float zonas_radio(play_game *g);
+/* Marca los objetos de las zonas que pueden verse o, con `s`, dar sombra. */
+void zonas_marca(const play_game *g, const play_view *v, const ee_sombras *s, float radio);
+/* El primero marcado desde `i`, o n_objects. */
+size_t zonas_sigue(const play_game *g, size_t i);
+
 /* ee-play-escena.c */
 void pinta_escena(play_game *g, ee_framebuffer *fb, const play_view *v);
 void pinta_objetos_modelos(play_game *g, ee_framebuffer *fb, const play_view *v);
@@ -460,6 +493,7 @@ void proyecta(const play_game *g, const play_unit *u, int w, int h, int *sx, int
 int recurso_cercano(const play_game *g, int mx, int my, int w, int h);
 int recurso_bajo_raton(const play_game *g, int w, int h);
 int recurso_elegido(const play_game *g);
+int ajeno_elegido(const play_game *g);
 int desproyecta_terreno(const play_game *g, int mx, int my, int w, int h,
 		float *x, float *y);
 int punto_en_plano(const play_game *g, int mx, int my, int w, int h, float *x, float *y);

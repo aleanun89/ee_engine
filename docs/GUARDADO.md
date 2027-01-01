@@ -41,6 +41,7 @@ Cada sección lleva 20 bytes delante: nombre (4 letras), marcas (u32; el bit 0 e
 | `RECU` | Recuerdos de cada equipo, también los huecos: se enlazan por su índice |
 | `MEJO` | Puntos de las mejoras: una fila por equipo y familia que ha pedido alguna, en ese orden, con lo que está en marcha y lo pagado |
 | `VIST` | Cámara y resto de paso |
+| `GUIO` | Solo en las misiones de campaña: por dónde va su guion ([CAMPANAS.md](CAMPANAS.md)) |
 
 `PART`, `EQUI`, `COLA`, `AVAN`, `ENTI`, `FUEN`, `GRAN`, `MISI`, `RECU` y `MEJO` son registros: cuántos hay (u32), bytes de cada uno (u32) y los campos en
 el orden de su tabla en `src/guardado.c`.
@@ -102,6 +103,15 @@ el valor se calcula desde los datos. Al cargar se comprueba que los pesos son lo
 uno: con ellos se rehace el mapa aleatorio y se reinicia la partida. El tamaño del mapa va con su código fijo
 (`ee_mapgen_codigo`), no con su puesto en el menú. Las de la versión 3 no se cargan.
 
+**Misiones de campaña.** El guion no se guarda: se vuelve a leer del escenario, y quien carga lo da en `ee_guardado_entorno.guion`. `GUIO` lleva
+los disparadores (encendido, disparado y segundos seguidos que llevan ciertos), los efectos que esperan su hora, lo que el guion recuerda de cada
+unidad, las selecciones ya hechas, variables, textos cambiados y contadores; si el número de disparadores, efectos, objetos o zonas no es el del
+escenario, no se carga. `CABE` añade al final, solo en las misiones, un `1` y la dificultad. Las demás partidas no cambian ni un byte por ellas,
+salvo dos campos nuevos al final de `ENTI`, `marcas` y `ficha`, que sin guion valen 0; las de antes no los traen y valen.
+
+**Reparto del mapa aleatorio.** `aleatorio.antiguo` va al final de `CABE`. Si no viene, la partida es de antes de que hubiera más bosques y
+bancos de peces, y vale 1: su mapa se rehace como era. Sin él, el mapa no coincidiría y la partida no se cargaría.
+
 **Cuenta atrás de las maravillas.** `maravillas_minutos` va al final de `PART` y de `CABE`. Las partidas de antes no lo traen y valen: 0 son los
 10 minutos de siempre.
 
@@ -119,6 +129,9 @@ los traen se cargan con ellos a cero.
 **Hangares y combustible.** Cada entidad lleva al final los puntos de reunión de las tres clases de avión. En `MEJO`, los puntos del combustible y lo
 que pesan van detrás de los demás campos, no junto a los de las otras nueve estadísticas, para que las partidas de antes se sigan leyendo: comprobado
 con una guardada por la versión anterior.
+
+**Bombas y blindaje.** Las bombas que le quedan a cada avión B van al final de la entidad (588 bytes en memoria), y los puntos y el peso del blindaje,
+al final de `MEJO` (132).
 
 **Pista de los aviones.** Dos campos más al final de cada entidad: lo que le queda ocupada a la base (o el permiso para bajar del avión) y lo que
 lleva esperando. A cero en las partidas que no los traen. El punto propio de un caza usa los campos del punto de reunión de los edificios.

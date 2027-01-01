@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* La partida y lo que ve cada equipo: niebla de guerra, recuerdos, submarinos ocultos y
  * misiles. Sin `niebla` en la partida se ve todo, que es como jugaba el motor hasta ahora. */
-#include "skirmish-interno.h"
+#include "skirmish-guion-interno.h"
 
 #include "ee/ee.h"
 
@@ -46,8 +46,16 @@ static float dentro(float v, float maximo)
 	return v < maximo ? v : maximo - 0.01f;
 }
 
+int punto_a_la_vista(const ee_sk_match *m, int team, float x, float y)
+{
+	return !ee_sk_has_fog(m) || ee_vision_estado(&m->niebla->vision, team, dentro(x, m->width),
+		dentro(y, m->height)) == EE_A_LA_VISTA;
+}
+
 int ee_sk_seen(const ee_sk_match *m, int team, float x, float y)
 {
+	if (ee_sk_guion_ve_todo(m, team))
+		return EE_A_LA_VISTA;
 	return ee_sk_has_fog(m) ? ee_vision_estado(&m->niebla->vision, team, dentro(x, m->width),
 		dentro(y, m->height)) : EE_A_LA_VISTA;
 }
@@ -58,7 +66,28 @@ static float medio_lado(const ee_sk_match *m, uint32_t type_id)
 	return 0.5f * EE_SK_CELDA_JUEGO * (float)lado_huella(m, type_id);
 }
 
+/* Propio: un portaaviones ve cuatro veces mas que en los datos (4 celdas), con sus radares, y los
+ * aviones, algo mas de la mitad mas (7 u 8). El del espacio ya ve 9. */
+#define VISTA_PORTAAVIONES 4.0f
+#define VISTA_PORTAAVIONES_ESPACIAL 2.0f
+#define VISTA_AVION 1.6f
+
+static float ve_de_mas(const ee_economy_object *o)
+{
+	return !o ? 1.0f : o->id == EE_SK_CARRIER_ID || o->id == EE_SK_CARRIER_2_ID ? VISTA_PORTAAVIONES :
+		o->id == EE_SK_SPACE_CARRIER_ID ? VISTA_PORTAAVIONES_ESPACIAL :
+		o->air == EE_AIR_PLANE ? VISTA_AVION : 1.0f;
+}
+
 float ee_sk_sight(const ee_sk_match *m, int team, uint32_t type_id, int building)
+{
+	const ee_economy_object *o = m->economy ? ee_economy_get(m->economy, type_id) : NULL;
+
+	return ee_sk_sight_data(m, team, type_id, building) +
+		(o ? o->sight * (ve_de_mas(o) - 1.0f) * EE_SK_CELDA_JUEGO : 0.0f);
+}
+
+float ee_sk_sight_data(const ee_sk_match *m, int team, uint32_t type_id, int building)
 {
 	const ee_economy_object *o = m->economy ? ee_economy_get(m->economy, type_id) : NULL;
 	float celdas = o && o->sight > 0.0f ? o->sight : EE_VISION_SIN_DATO;
@@ -247,7 +276,8 @@ void ee_sk_view_begin(ee_sk_match *m, int team)
 	for (i = 0; i < n; i++) {
 		q->recuerdo_de[i] = -1;
 		q->copia[i] = m->entities[i];
-		if (q->copia[i].alive && !ee_sk_can_see(m, team, &m->entities[i]))
+		if (q->copia[i].alive && !ee_sk_guion_ve_todo(m, team) &&
+			!ee_sk_can_see(m, team, &m->entities[i]))
 			q->copia[i].alive = 0;
 	}
 	for (i = 0; ee_sk_has_fog(m) && i < q->recuerdos.n; i++) {
@@ -368,12 +398,14 @@ static int ojo_inicial(const void *datos, size_t i, ee_vision_ojo *ojo)
 	return 1;
 }
 
+/* En las misiones cada uno ve lo suyo: el editor tiene una casilla para compartir la vista con los
+ * aliados, y hay guiones que esperan a que el jugador encuentre una aldea o un camion aliados. */
 void comparte_vista(const ee_sk_match *m, ee_vision *v)
 {
 	int k;
 
 	for (k = 0; k < m->n_jugadores; k++)
-		ee_vision_alia(v, k, (ee_jugadores)m->alianzas.aliados[k]);
+		ee_vision_alia(v, k, m->guion ? EE_JUGADOR(k) : (ee_jugadores)m->alianzas.aliados[k]);
 }
 
 void niebla_libera(ee_sk_match *m)
@@ -425,6 +457,12 @@ void ee_sk_set_fog(ee_sk_match *m, int modo)
 	/* con niebla se ofrecen las tecnologias que hacen ver mas lejos */
 	if (habia != ee_sk_has_fog(m) && m->techtree)
 		calcula_ofertas(m, m->techtree);
+}
+
+void ee_sk_reveal(ee_sk_match *m, int team)
+{
+	if (m && m->niebla && team >= 0 && team < m->n_jugadores)
+		ee_vision_revela(&m->niebla->vision, EE_JUGADOR(team));
 }
 
 /* Quien tiene a alguien a la distancia a la que se descubre a este. */

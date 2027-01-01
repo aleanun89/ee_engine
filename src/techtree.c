@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Lectura conservadora del arbol tecnologico (db/dbtechtree.dat). */
 #include "ee/techtree.h"
+#include "ee/aviones-b.h"
 
 #include "ee/ee.h"
 
@@ -358,6 +359,7 @@ int ee_techtree_load(ee_ssa *archive, ee_techtree_db *out)
 				(const unsigned char *)efectos, n_efectos, out);
 		free(eventos);
 		free(efectos);
+		ee_aviones_b_tecnologias(out);
 	}
 	if (rc != 0)
 		ee_techtree_free(out);

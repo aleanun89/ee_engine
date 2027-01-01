@@ -28,6 +28,7 @@ enum {
 	EE_MEJORA_ALCANCE,
 	EE_MEJORA_ARMADURA,
 	EE_MEJORA_COMBUSTIBLE = EE_MEJORA_ARMADURA + EE_ARMOURS, /* el tiempo de vuelo de un avion */
+	EE_MEJORA_BLINDAJE, /* el de los portaaviones, que es propio */
 	EE_MEJORA_CUANTAS
 };
 
@@ -45,6 +46,8 @@ enum {
 #define EE_MEJORAS_PRECIO 50        /* % del coste de la unidad */
 #define EE_MEJORAS_PRECIO_VIDA 100
 #define EE_MEJORAS_TIEMPO 15.0f     /* segundos */
+#define EE_BLINDAJE_PUNTO 0.10f     /* parte que sube el blindaje cada punto */
+#define EE_BLINDAJE_TOPE 0.75f      /* lo mas que para, con todo sumado */
 #define EE_MEJORAS_ENCARECE 2       /* % que sube la unidad nueva por punto por encima de BASE */
 
 /* Las mejoras de una familia de un equipo. */

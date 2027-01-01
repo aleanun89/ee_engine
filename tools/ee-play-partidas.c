@@ -2,7 +2,9 @@
 /* Partidas guardadas en ee-play; ver ee-play-partidas.h y docs/GUARDADO.md. */
 #define _POSIX_C_SOURCE 200809L
 #include "ee-play-partidas.h"
+#include "ee-play-campana.h"
 #include "ee-play-efectos.h"
+#include "ee-play-ejercito.h"
 #include "ee-play-niebla.h"
 #include "ee-play-hud.h"
 #include "ee-play-poderes.h"
@@ -269,6 +271,7 @@ static int rellena_cabecera(play_menu *mn, const char *nombre, ee_guardado_cabec
 		c->aleatorio.tamano = mn->eleccion.tamano;
 		c->aleatorio.bioma = mn->eleccion.bioma;
 		c->aleatorio.forma = mn->eleccion.forma;
+		c->aleatorio.antiguo = mn->eleccion.antiguo;
 		c->aleatorio.jugadores = g->jugadores;
 		memcpy(c->aleatorio.bando, g->bando, sizeof c->aleatorio.bando);
 	} else if (menu_ruta_mapa(mn, mn->eleccion.mapa, c->archivo, sizeof c->archivo) != 0 ||
@@ -281,7 +284,9 @@ static int rellena_cabecera(play_menu *mn, const char *nombre, ee_guardado_cabec
 	c->epoca_final = (int)g->epoca_final;
 	c->maravillas = g->maravillas;
 	c->maravillas_minutos = g->maravillas_minutos;
-	c->limite_unidades = g->limite_unidades;
+	c->limite_unidades = g->campana ? g->skirmish.unit_limit : g->limite_unidades;
+	c->campana = g->campana != NULL;
+	c->dificultad = g->campana ? g->dificultad : 0;
 	c->reservas_por = g->reservas_por;
 	c->reservas_fila = g->reservas_fila;
 	c->rival_inactivo = g->rival_inactivo;
@@ -397,9 +402,11 @@ void partidas_avanza(play_menu *mn)
 
 /* --------------------------------------------------------------- cargar */
 
-static void entorno_de(play_game *g, const uint64_t huellas[3], ee_guardado_entorno *w)
+static void entorno_de(play_game *g, const uint64_t huellas[3], const ee_guion *guion,
+		ee_guardado_entorno *w)
 {
 	memset(w, 0, sizeof *w);
+	w->guion = guion;
 	w->economy = &g->economy;
 	w->techtree = g->has_techtree ? &g->techtree : NULL;
 	w->sigilo = &g->assets;
@@ -431,7 +438,7 @@ static int pon_partida(play_menu *mn, const ee_guardado_bufer *b, char *error, s
 	int k;
 
 	calcula_huellas(mn);
-	entorno_de(g, mn->huellas, &w);
+	entorno_de(g, mn->huellas, campana_guion(g), &w);
 	if (ee_guardado_lee(b->datos, b->n, &w, &nueva, &c, &v, error, n) != 0)
 		return -1;
 	ee_sk_free(&g->skirmish);
@@ -474,10 +481,11 @@ static int pon_partida(play_menu *mn, const ee_guardado_bufer *b, char *error, s
 	olvida_posiciones();
 	g->modo_construccion = 0;
 	g->modo_poblar = g->modo_marcha = g->modo_investigacion = 0;
+	ejercito_cierra(g);
 	g->investigacion_pagina = g->investigacion_grupo = g->tarjeta_pagina = 0;
 	g->traza_muro = g->raton_pulsado = g->arrastra_minimapa = 0;
 	g->recuadro = EE_PLAY_RECUADRO_NO;
-	g->clic_en = g->recurso_en = g->parado_en = -1;
+	g->clic_en = g->recurso_en = g->ajeno_en = g->parado_en = -1;
 	g->golpes = g->skirmish.golpes[mi_equipo];
 	religion_olvida(g);
 	poderes_olvida(g);
@@ -490,6 +498,8 @@ static int pon_partida(play_menu *mn, const ee_guardado_bufer *b, char *error, s
 	g->distance = entre(v.distancia, EE_PLAY_DISTANCIA_MIN, EE_PLAY_DISTANCIA_MAX);
 	g->resto_ms = v.resto_ms;
 	mn->auto_hora = g->skirmish.time + PARTIDAS_CADA;
+	g->dificultad = c.dificultad;
+	campana_empieza(g);
 	return 0;
 }
 
@@ -503,8 +513,9 @@ static int comprueba_guardada(play_menu *mn, const ee_guardado_bufer *b,
 	const menu_juego *juego;
 	uint64_t huellas[3] = { 0, 0, 0 };
 	ee_guardado_entorno w;
+	ee_guion guion;
 	ee_sk_match m;
-	int rc = -1;
+	int rc = -1, con_guion = 0;
 
 	memset(escenario, 0, sizeof *escenario);
 	if (menu_elige_guardada(mn, c) != 0) {
@@ -519,6 +530,8 @@ static int comprueba_guardada(play_menu *mn, const ee_guardado_bufer *b,
 		snprintf(error, n, "no se puede leer el terreno del mapa");
 		goto fin;
 	}
+	if (c->campana && !(con_guion = ee_guion_de_escenario(escenario, &guion, error, n) == 1))
+		goto fin;
 	if (carga_economia(juego->datos, &g->economy, error, n) != 0)
 		goto fin;
 	g->has_economy = 1;
@@ -535,11 +548,13 @@ static int comprueba_guardada(play_menu *mn, const ee_guardado_bufer *b,
 	huellas[0] = ee_guardado_huella_datos(&g->assets);
 	huellas[1] = ee_guardado_huella_datos(g->also_open ? &g->also : NULL);
 	huellas[2] = ee_guardado_huella_mapa(escenario);
-	entorno_de(g, huellas, &w);
+	entorno_de(g, huellas, con_guion ? &guion : NULL, &w);
 	rc = ee_guardado_lee(b->datos, b->n, &w, &m, NULL, NULL, error, n);
 	if (rc == 0)
 		ee_sk_free(&m);
 fin:
+	if (con_guion)
+		ee_guion_libera(&guion);
 	religion_suelta(g);
 	civs_suelta(g);
 	if (g->assets_open)
@@ -572,7 +587,7 @@ int partidas_carga(play_menu *mn, const char *fichero, int solo_rapido, char *er
 	if (mn->hay_partida) {
 		calcula_huellas(mn);
 		if (c.datos == mn->huellas[0] && c.otros_datos == mn->huellas[1] &&
-			c.mapa_huella == mn->huellas[2]) {
+			c.mapa_huella == mn->huellas[2] && !c.campana == !mn->g->campana) {
 			rc = pon_partida(mn, &b, error, n);
 			goto fin;
 		}

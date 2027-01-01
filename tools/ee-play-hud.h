@@ -32,6 +32,24 @@ int hud_texto(ee_framebuffer *fb, int x, int y, int alto, int negrita, uint32_t 
 int hud_texto_corto(ee_framebuffer *fb, int x, int y, int alto, int negrita, uint32_t color,
 		const char *texto, int max);
 int hud_dentro(const hud_zona *z, int x, int y);
+/* Una medida de 800x600 en pixeles de esta ventana, y los tres cuerpos de letra. */
+int hud_u(const hud_geo *geo, int v);
+int hud_menor(const hud_geo *geo);
+int hud_cuerpo(const hud_geo *geo);
+int hud_titulo(const hud_geo *geo);
+/* El retrato de una unidad, o un icono si no tiene. */
+/* 1 si el raton lleva un momento quieto en la barra de recursos: su ficha sale sin Alt. */
+int hud_ficha_sin_alt(const play_game *g, int w, int h);
+/* Ciudadanos y pesqueros propios que estan en ese recurso (EE_RESOURCE_*). */
+void hud_recogen(const play_game *g, int recurso, int *gente, int *barcos);
+void hud_retrato(const play_game *g, ee_framebuffer *fb, uint32_t id, int x, int y, int lado, int r);
+/* El retrato de un objeto. 1 si lo tiene. */
+int hud_miniatura(const play_game *g, ee_framebuffer *fb, uint32_t id, int x, int y,
+		int w, int h, int r, int apagado);
+void hud_barra(ee_framebuffer *fb, int x, int y, int w, int h, int parte, int total,
+		uint32_t color);
+/* 1 si el raton esta encima. */
+int hud_encima(const play_game *g, const hud_zona *z);
 /* Terreno visto desde arriba, con los colores del minimapa. Con `suelo` (o NULL), los
  * de sus texturas. */
 void hud_terreno(ee_framebuffer *fb, const hud_zona *z, const ee_scn_terrain *t,

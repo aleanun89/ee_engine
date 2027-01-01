@@ -11,8 +11,8 @@ del juego y no los modifica.
 
 ## En qué punto está
 
-**Se pueden jugar partidas de escaramuza completas**, contra la máquina o con otras personas. **Las campañas todavía no**: sus mapas se abren como escaramuza, sin su historia ni sus
-guiones. Es un proyecto en desarrollo. Algunas reglas y cifras son aproximadas y habrá fallos.
+**Se pueden jugar partidas de escaramuza completas**, contra la máquina o con otras personas. **Las campañas ya se abren** con sus objetivos, diálogos y voces, pero de
+sus 55 misiones solo 11 se han ganado enteras; en las demás puede haber algún paso que no se complete. Es un proyecto en desarrollo. Algunas reglas y cifras son aproximadas y habrá fallos.
 
 | Sistema | Estado |
 |---|---|
@@ -30,10 +30,11 @@ El juego y los manuales están en español; aún no hay otros idiomas.
 - **Las quince épocas:** recolección, construcción e investigación, con los costes y los tiempos que traen los datos del juego.
 - **Combate:** por tierra, mar y aire y en mapas espaciales, con murallas, religión y calamidades, robots, héroes y maravillas.
 - **Civilizaciones:** las del juego y las que crees tú.
+- **Campañas:** las de los dos juegos, con dificultad y progreso guardado. [Hasta dónde se ha probado cada misión](docs/CAMPANAS.md#escenarios).
 - **Multijugador:** en red local, o por internet con un código de sala. Para internet, alguien del grupo pone en marcha un pequeño servidor, gratuito o en su propio equipo.
 - **Comodidades:** partidas guardadas, niebla de guerra opcional, puntos de reunión, grupos de unidades, patrullas y escoltas, pantalla completa y dibujo con la tarjeta gráfica.
 
-**Falta**, sobre todo: las campañas, el sonido de ambiente y los temas musicales originales (la música se pone con tus `.mp3`), y que el rival use todo lo de la expansión. El detalle está
+**Falta**, sobre todo: acabar y repasar las campañas, el sonido de ambiente y los temas musicales originales (la música se pone con tus `.mp3`), y que el rival use todo lo de la expansión. El detalle está
 en el [manual](docs/MANUAL.md#17-qué-falta-respecto-al-juego-original).
 
 | | |
@@ -60,7 +61,7 @@ Se ha probado con una copia en español. Con otras ediciones puede haber diferen
 
 ### Con un paquete ya compilado (Windows y Linux)
 
-1. Descarga el ZIP más reciente de [Releases](../../releases) y descomprímelo.
+1. Descarga el ZIP más reciente de [Releases](../../releases) y descomprímelo. Puede ir por detrás de lo que se describe aquí.
 2. Crea una carpeta `juego` junto a `LEEME.txt` y copia dentro la de tu juego.
 3. Abre `Jugar.bat` en Windows o `./jugar.sh` en Linux.
 

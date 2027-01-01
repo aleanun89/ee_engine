@@ -183,7 +183,8 @@ static int listo(const ee_sk_match *m, const ee_sk_entity *e)
 		e->hp < e->max_hp)
 		return 0;
 	ee_sk_stats_team(m, e->team, e->type_id, 0, &stats);
-	return e->combustible >= stats.tiempo_vuelo;
+	return e->combustible >= stats.tiempo_vuelo &&
+		(!ee_avion_b_normal(e->type_id) || e->bombas >= EE_AVION_B_BOMBAS);
 }
 
 static float precio(const ee_sk_match *m, uint32_t tipo)

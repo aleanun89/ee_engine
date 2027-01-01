@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ee-play-nuclear.h"
+
 /* Los modelos de unidad se dibujan mayores que en los datos (ver escala_modelo): los
  * tamanos de los efectos, que van en celdas del juego, crecen en parte con ellos. */
 #define TAMANO_EFECTO (1.4f * EE_SK_CELDA_JUEGO)
@@ -48,6 +50,7 @@ typedef struct {
 	float fase;      /* de andar, en fotogramas, al acabar el ultimo paso */
 	float ritmo;     /* fotogramas por segundo */
 	int disparos;    /* los hechos en esta accion */
+	int bombas;      /* las que le quedaban a un avion B */
 	float ultimo;    /* cuando fue el ultimo */
 	float periodo;
 } play_visto;
@@ -177,6 +180,7 @@ static void vacia(void)
 		memset(ef.visto, 0, EE_SK_MAX_ENTITIES * sizeof *ef.visto);
 	ef.n_visto = 0;
 	navega_olvida();
+	nuclear_olvida();
 }
 
 void efectos_olvida(void)
@@ -209,6 +213,7 @@ void efectos_libera(void)
 		for (k = 0; k < ef.sprite[i].n; k++)
 			ee_image_free(&ef.sprite[i].px[k]);
 	navega_libera();
+	nuclear_libera();
 	free(ef.sprite);
 	free(ef.avance);
 	free(ef.visto);
@@ -392,6 +397,29 @@ static float ritmo_paso(play_game *g, const ee_sk_entity *e, uint32_t grafico, i
 	return v < tope ? v : tope;
 }
 
+play_model *pose_objeto(play_game *g, size_t indice, play_model *base, int *fotograma)
+{
+	const ee_economy_object *o = ee_economy_get(&g->economy, g->objects[indice].object_id);
+	const ee_anim *f = NULL;
+	play_model *pm;
+	int fila;
+
+	*fotograma = 0;
+	if (!base || !o || !ef.hay_datos)
+		return base;
+	f = fila_para(o->graphic_id, EE_ANIM_QUIETO, &fila);
+	if (!f) /* el delfin y el aguila solo traen el de moverse */
+		f = ee_anim_fila(&ef.datos, o->graphic_id, fila = EE_ANIM_ANDAR);
+	if (!f)
+		return base;
+	pm = modelo_de_fila(g, o->graphic_id, fila, base);
+	*fotograma = ee_anim_fotograma(f, tiempo_vista(g) + azar((unsigned)indice, 1) *
+		(f->segundos * (float)f->n + (f->pausa < 10.0f ? f->pausa : 10.0f)), 1);
+	if (*fotograma >= pm->node[0].n_frames)
+		*fotograma = 0;
+	return pm;
+}
+
 play_model *pose_entidad(play_game *g, const ee_sk_entity *e, size_t indice, play_model *base,
 		int *fotograma, float *retroceso)
 {
@@ -548,13 +576,16 @@ static void lanza_efecto(play_game *g, int id, float t0, const float pos[3], con
 		memcpy(p->vel, vel, sizeof p->vel);
 		p->desde = p->hasta = e->desde * TAMANO_EFECTO;
 		return;
+	case EE_EFECTO_NUCLEAR:
+		/* nace con el radio de dano de la bomba */
+		nuclear_estalla(g, t0, pos[0], pos[1], e->desde * EE_SK_CELDA_JUEGO, semilla);
+		return;
 	case EE_EFECTO_PARTICULA:
 	case EE_EFECTO_FOGONAZO:
 	case EE_EFECTO_CHISPA:
 	case EE_EFECTO_SANGRE:
 	case EE_EFECTO_HUMO_BOCA:
 	case EE_EFECTO_ONDA:
-	case EE_EFECTO_NUCLEAR:
 	case EE_EFECTO_SALPICA:
 	case EE_EFECTO_EXPLOSION_3D:
 		break;
@@ -568,7 +599,7 @@ static void lanza_efecto(play_game *g, int id, float t0, const float pos[3], con
 		vida = f ? f->segundos * (float)f->n : 0.2f;
 	if (vida < 0.1f)
 		vida = 0.1f;
-	if (vida > HUMO_TOPE && e->tipo != EE_EFECTO_NUCLEAR)
+	if (vida > HUMO_TOPE)
 		vida = HUMO_TOPE;
 	p = nueva_particula(t0, vida, pos, semilla);
 	memcpy(p->vel, vel, sizeof p->vel);
@@ -588,6 +619,37 @@ static void lanza_efecto(play_game *g, int id, float t0, const float pos[3], con
 }
 
 static const float quieto3[3];
+
+#define HUMO_CADA 0.8f
+
+/* Los efectos que pide el guion de una mision (docs/CAMPANAS.md). */
+void efecto_de_datos(play_game *g, int id, float x, float y)
+{
+	const ee_efecto *e = ee_efecto_de(&ef.datos, id);
+	float t0 = g->skirmish.time, pos[3], vel[3] = { 0.05f, 0.03f, 0.35f };
+	unsigned semilla = mezcla((unsigned)id, (unsigned)(x * 64.0f) * 4099u + (unsigned)(y * 64.0f));
+	int k, n;
+
+	if (!e || x < 0.0f)
+		return;
+	pos[0] = x;
+	pos[1] = y;
+	pos[2] = altura_xy(&g->terrain, x, y) + 0.1f;
+	/* tipo 11, una bocanada de humo, que los guiones repiten cada segundo; el 43 las echa seguidas
+	 * mientras dura */
+	n = 1;
+	if (e->tipo == 43) {
+		n = (int)((e->vida < 30.0f ? e->vida : 30.0f) / HUMO_CADA) + 1;
+		e = ee_efecto_de(&ef.datos, e->hijo[0]);
+	}
+	if (!e || e->tipo != 11) {
+		lanza_efecto(g, id, t0, pos, quieto3, 0.0f, semilla, 0);
+		return;
+	}
+	for (k = 0; k < n; k++)
+		efecto_imagen(e->grafico, t0 + HUMO_CADA * (float)k, 6.0f, pos, vel, e->desde * TAMANO_EFECTO,
+			e->hasta * TAMANO_EFECTO, 0.6f, mezcla(semilla, (unsigned)k));
+}
 
 int efecto_cerca(float x, float y)
 {
@@ -766,8 +828,13 @@ static void dispara_como(play_game *g, size_t i, uint32_t tipo, int blanco, floa
 	p->fin = p->t0 + p->dura + (p->estela ? 1.5f : 0.0f);
 }
 
+/* Con una muralla enemiga por medio el golpe es para ella, y ahi va lo que se dispara. */
 static void dispara(play_game *g, size_t i, int blanco, float t0, unsigned n)
 {
+	int muro = ee_sk_wall_between(&g->skirmish, (int)i, blanco);
+
+	if (muro >= 0)
+		blanco = muro;
 	dispara_como(g, i, g->skirmish.entities[i].type_id, blanco, t0, n);
 }
 
@@ -1056,7 +1123,12 @@ static void vigila(play_game *g, size_t i, float antes, float t, int primera)
 		s->fila = (signed char)accion;
 		s->disparos = 0;
 	}
-	if (accion == EE_ANIM_ATAQUE)
+	if (ee_avion_b_normal(e->type_id)) {
+		/* las bombas de verdad: se ven cuando las suelta */
+		if (!nueva && e->bombas < s->bombas && e->target >= 0)
+			dispara(g, i, e->target, t, (unsigned)++s->disparos);
+		s->bombas = e->bombas;
+	} else if (accion == EE_ANIM_ATAQUE)
 		vigila_ataque(g, i, s, primera ? t - 1.5f : antes, t);
 	f = e->moving ? fila_para(s->grafico, accion == EE_ANIM_CARGA ? accion : EE_ANIM_ANDAR,
 		&fila) : NULL;
@@ -1110,6 +1182,12 @@ void efectos_avanza(play_game *g)
 			religion_arde(g, &m->entities[i], t, mezcla((unsigned)i, (unsigned)m->ticks));
 	religion_efectos(g, t, primera);
 	navega_avanza(g, m);
+	for (k = 0; k < EE_SK_ESTALLIDOS && (unsigned)k < m->n_estallidos; k++) { /* los misiles */
+		const ee_sk_estallido *s = &m->estallidos[k];
+
+		if (s->cuando > antes && s->cuando <= t && nuclear_es_misil(s))
+			nuclear_estalla(g, s->cuando, s->x, s->y, s->radio, mezcla((unsigned)k, m->n_estallidos));
+	}
 	ef.n_visto = m->n_entities;
 	ef.tiempo = t;
 	ef.pasos = m->ticks;
@@ -1157,8 +1235,15 @@ void efectos_cuentas(const play_game *g, efectos_cuenta *c)
 	memset(c, 0, sizeof *c);
 	c->disparos = ef.disparos;
 	c->lanzados = ef.i_proyectil;
-	for (k = 0; k < EE_PLAY_PROYECTILES; k++)
-		c->proyectiles += ef.proyectil[k].fin > 0.0f && !ef.proyectil[k].ha_dado;
+	for (k = 0; k < EE_PLAY_PROYECTILES; k++) {
+		const play_proyectil *p = &ef.proyectil[k];
+
+		if (!(p->fin > 0.0f) || p->ha_dado)
+			continue;
+		c->proyectiles++;
+		c->a_murallas += p->blanco >= 0 && (size_t)p->blanco < g->skirmish.n_entities &&
+			g->skirmish.entities[p->blanco].muro;
+	}
 	for (k = 0; k < EE_PLAY_PARTICULAS; k++)
 		c->particulas += ef.particula[k].vida > 0.0f &&
 			t < ef.particula[k].t0 + ef.particula[k].vida;
@@ -1217,13 +1302,13 @@ void efectos_sombras(play_game *g, ee_sombras *s, const play_view *v)
 			play_model *pm = andamio_de(g, e, &escala);
 
 			if (pm)
-				sombra_modelo(g, s, pm, e->x, e->y, e->dir_x, e->dir_y, escala);
+				sombra_modelo(g, s, pm, 0, e->x, e->y, e->dir_x, e->dir_y, escala);
 		}
 	for (k = 0; k < EE_PLAY_ESCOMBROS; k++) {
 		const play_escombro *r = &ef.escombro[k];
 
 		if (r->vivo && se_ve(g, r->x, r->y))
-			sombra_modelo(g, s, r->pm, r->x, r->y, r->dir_x, r->dir_y, r->escala);
+			sombra_modelo(g, s, r->pm, 0, r->x, r->y, r->dir_x, r->dir_y, r->escala);
 	}
 }
 
@@ -1437,8 +1522,9 @@ const ee_image *efecto_textura(play_game *g, int grafico)
 
 /* Una imagen de cara a la camara, de `lado` celdas y con el color `tinte` (o NULL), que no escribe profundidad: asi el
  * humo no recorta lo que se pinta despues. `alfa` va de 0 a 256. */
-static void pinta_imagen(ee_framebuffer *fb, const play_view *v, const ee_image *img, int suma,
-		const unsigned char *tinte, const float pos[3], float lado, int alfa, unsigned semilla)
+static void pinta_filas(ee_framebuffer *fb, const play_view *v, const ee_image *img, int suma,
+		const unsigned char *tinte, const float pos[3], float lado, int alfa, unsigned semilla,
+		int fila0, int fila1)
 {
 	const float *m = v->view.m;
 	float vx = m[0] * pos[0] + m[1] * pos[1] + m[2] * pos[2] + m[3];
@@ -1476,6 +1562,8 @@ static void pinta_imagen(ee_framebuffer *fb, const play_view *v, const ee_image 
 		ancho = ancho > 1 ? ancho / 2 : 1;
 		alto = alto > 1 ? alto / 2 : 1;
 	}
+	y0 = y0 > fila0 ? y0 : fila0;
+	y1 = y1 < fila1 ? y1 : fila1;
 	paso_u = (float)ancho / (2.0f * px);
 	paso_v = (float)alto / (2.0f * px);
 	for (y = y0; y <= y1; y++) {
@@ -1525,6 +1613,19 @@ static void pinta_imagen(ee_framebuffer *fb, const play_view *v, const ee_image 
 			}
 		}
 	}
+}
+
+static void pinta_imagen(ee_framebuffer *fb, const play_view *v, const ee_image *img, int suma,
+		const unsigned char *tinte, const float pos[3], float lado, int alfa, unsigned semilla)
+{
+	pinta_filas(fb, v, img, suma, tinte, pos, lado, alfa, semilla, 0, fb->height - 1);
+}
+
+void efecto_pinta_imagen(ee_framebuffer *fb, const play_view *v, const ee_image *img, int suma,
+		const unsigned char *tinte, const float pos[3], float lado, int alfa, unsigned semilla,
+		int fila0, int fila1)
+{
+	pinta_filas(fb, v, img, suma, tinte, pos, lado, alfa, semilla, fila0, fila1);
 }
 
 static int punto_pantalla(const ee_framebuffer *fb, const play_view *v, const float pos[3],
@@ -1733,4 +1834,5 @@ void efectos_pinta_luces(play_game *g, ee_framebuffer *fb, const play_view *v)
 			p->sangre ? rojo : NULL, pos,
 			p->desde + (p->hasta - p->desde) * u * (2.0f - u), (int)(256.0f * alfa), p->semilla);
 	}
+	nuclear_pinta(g, fb, v);
 }
